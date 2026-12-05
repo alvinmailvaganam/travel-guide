@@ -41,21 +41,50 @@ async function requireAccess(auth, tripId, tx) {
   }
 }
 
+const maxSearchRadius = 4000;
+
+function getSearchViewport(viewport, latitude, longitude) {
+  const { south, west, north, east } = viewport ?? {};
+  if (![south, west, north, east].every(Number.isFinite) ||
+      south < -90 || north > 90 || west < -180 || east > 180 ||
+      south >= north || west >= east ||
+      latitude < south || latitude > north || longitude < west || longitude > east) return null;
+
+  const metersPerDegree = 111195;
+  const longitudeScale = metersPerDegree * Math.max(0.01, Math.cos(latitude * Math.PI / 180));
+  const latitudeMargin = maxSearchRadius / metersPerDegree;
+  const longitudeMargin = maxSearchRadius / longitudeScale;
+  const low = { latitude: Math.max(south, latitude - latitudeMargin), longitude: Math.max(west, longitude - longitudeMargin) };
+  const high = { latitude: Math.min(north, latitude + latitudeMargin), longitude: Math.min(east, longitude + longitudeMargin) };
+  const height = Math.max(latitude - low.latitude, high.latitude - latitude) * metersPerDegree;
+  const width = Math.max(longitude - low.longitude, high.longitude - longitude) * longitudeScale;
+  const radius = Math.min(maxSearchRadius, Math.max(1, Math.ceil(Math.hypot(height, width))));
+  return { rectangle: { low, high }, radius };
+}
+
 function prepareSearch(data) {
   const { latitude, longitude, category } = data;
   if (!Number.isFinite(latitude) || Math.abs(latitude) > 90 ||
       !Number.isFinite(longitude) || Math.abs(longitude) > 180) {
     throw new HttpsError('invalid-argument', 'Choose a valid map area.');
   }
-  const area = { circle: { center: { latitude, longitude }, radius: 4000 } };
+  const viewport = getSearchViewport(data.viewport, latitude, longitude);
+  const area = { circle: { center: { latitude, longitude }, radius: viewport?.radius ?? maxSearchRadius } };
   if (Object.hasOwn(textQueries, category)) {
-    return { method: 'searchText', body: { textQuery: textQueries[category], pageSize: 20, locationBias: area } };
+    return {
+      method: 'searchText',
+      body: {
+        textQuery: textQueries[category], pageSize: 20,
+        ...(viewport ? { locationRestriction: { rectangle: viewport.rectangle } } : { locationBias: area })
+      }
+    };
   }
   if (category !== 'All' && !Object.hasOwn(placeTypes, category)) {
     throw new HttpsError('invalid-argument', 'Choose a supported search category.');
   }
   return {
     method: 'searchNearby',
+    rectangle: viewport?.rectangle,
     body: {
       maxResultCount: 20,
       rankPreference: 'DISTANCE',
@@ -117,7 +146,13 @@ exports.tripMaps = onCall({
       signal: AbortSignal.timeout(8000)
     });
     if (result.ok) {
-      const places = (await result.json()).places ?? [];
+      let places = (await result.json()).places ?? [];
+      if (search.rectangle) {
+        const { low, high } = search.rectangle;
+        places = places.filter(({ location }) => location &&
+          location.latitude >= low.latitude && location.latitude <= high.latitude &&
+          location.longitude >= low.longitude && location.longitude <= high.longitude);
+      }
       return withDescriptions ? { places, descriptionsRemaining } : { places };
     }
     console.warn('Trip Planner Places search failed', { category: data.category, method: search.method, status: result.status });
