@@ -186,15 +186,10 @@ async function emailAction(action){
    if(action!=='reset'&&!passwordInput.reportValidity())return;
    await initialize();
    if(action==='reset'){await sdk.sendPasswordResetEmail(auth,email);status('If this address has an account, check your inbox for a reset email.');return}
-   if(action==='register'){
-     const result=await sdk.createUserWithEmailAndPassword(auth,email,password);
-     await sdk.sendEmailVerification(result.user);
-     status('Verification email sent. Open it, then choose “I verified my email”.');
-   }else{await sdk.signInWithEmailAndPassword(auth,email,password)}
+   await sdk.signInWithEmailAndPassword(auth,email,password);
  }catch(e){report(e)}finally{passwordInput.value=''}
 }
 $('email-form').onsubmit=e=>{e.preventDefault();emailAction('login')};
-$('email-register').onclick=()=>emailAction('register');
 $('email-reset').onclick=()=>emailAction('reset');
 $('verify-resend').onclick=async()=>{try{await sdk.sendEmailVerification(auth.currentUser);status('Verification email sent.')}catch(e){report(e)}};
 $('verify-check').onclick=async()=>{try{const u=auth.currentUser;await u.reload();await u.getIdToken(true);await authChanged(u)}catch(e){report(e)}};
