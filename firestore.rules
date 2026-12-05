@@ -1,0 +1,54 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+    function member(data) {
+      return signedIn() && (data.ownerUid == request.auth.uid ||
+        (data.memberEmail != '' && data.memberEmail == request.auth.token.email));
+    }
+    function validPlan(p) {
+      return p is map && p.keys().hasAll(['start','end','hotel','notes','pin','items','savedPlaces'])
+        && p.keys().hasOnly(['start','end','hotel','notes','pin','items','savedPlaces'])
+        && p.start is string && p.start.size() <= 20
+        && p.end is string && p.end.size() <= 20
+        && p.hotel is string && p.hotel.size() <= 1000
+        && p.notes is string && p.notes.size() <= 12000
+        && (p.pin == null || (p.pin is list && p.pin.size() == 2
+          && p.pin[0] is number && p.pin[1] is number
+          && p.pin[0] >= -90 && p.pin[0] <= 90 && p.pin[1] >= -180 && p.pin[1] <= 180))
+        && p.items is list && p.items.size() <= 200
+        && p.savedPlaces is list && p.savedPlaces.size() <= 150;
+    }
+    function validTrip(d) {
+      return d.keys().hasAll(['ownerUid','memberEmail','destination','plan','updatedAt'])
+        && d.keys().hasOnly(['ownerUid','memberEmail','destination','plan','updatedAt'])
+        && d.ownerUid is string && d.memberEmail is string && d.memberEmail.size() <= 254
+        && d.destination is map && d.destination.keys().hasAll(['id','name','region','country','countryCode','timezone','center','bounds'])
+        && d.destination.keys().hasOnly(['id','name','region','country','countryCode','timezone','center','bounds'])
+        && d.destination.id is string && d.destination.id.size() <= 100
+        && d.destination.name is string && d.destination.name.size() <= 180
+        && d.destination.region is string && d.destination.region.size() <= 250
+        && d.destination.country is string && d.destination.country.size() <= 100
+        && d.destination.countryCode is string && d.destination.countryCode.size() <= 8
+        && d.destination.timezone is string && d.destination.timezone.size() <= 100
+        && d.destination.center is list && d.destination.center.size() == 2
+        && d.destination.bounds is list && d.destination.bounds.size() == 4
+        && d.updatedAt == request.time && validPlan(d.plan);
+    }
+    match /trips/{tripId} {
+      allow get, list: if member(resource.data);
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid
+        && validTrip(request.resource.data);
+      allow update: if member(resource.data) && validTrip(request.resource.data)
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.destination == resource.data.destination
+        && (request.auth.uid == resource.data.ownerUid ||
+          request.resource.data.memberEmail == resource.data.memberEmail);
+      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
