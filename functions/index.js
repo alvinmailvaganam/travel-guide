@@ -117,7 +117,7 @@ exports.tripMaps = onCall({
       signal: AbortSignal.timeout(8000)
     });
     if (result.ok) {
-      const { places = [] } = await result.json();
+      const places = (await result.json()).places ?? [];
       return withDescriptions ? { places, descriptionsRemaining } : { places };
     }
     console.warn('Trip Planner Places search failed', { category: data.category, method: search.method, status: result.status });
