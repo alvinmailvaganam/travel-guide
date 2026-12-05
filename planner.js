@@ -215,6 +215,14 @@ let previousDestination;
 window.tripPlannerBridge={
   publicMapView:()=>{leafletView();if(map)map.invalidateSize();},
   current:()=>current,
+  guideSummary:(name,lat,lng)=>{
+    const point=[lat,lng];
+    const key=norm(name);
+    const [west,south,east,north]=current.bounds;
+    if(!key||!goodPoint(point)||lng<west||lng>east||lat<south||lat>north)return '';
+    const matches=current.places.filter(p=>p.osm===false&&norm(p.name)===key&&(!goodPoint(p.point)||dist(p.point,point)<=0.35));
+    return matches.length===1?matches[0].desc:'';
+  },
   accountView:()=>{
     destinations=isAdmin()?[...builtin,...localCities]:[...builtin];
     const id=isAdmin()?read('tp-current-v4','tulum'):null;
