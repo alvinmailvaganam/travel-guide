@@ -1,5 +1,7 @@
 const $ = id => document.getElementById(id);
 const toggle = $('google-map-toggle');
+const descriptionsButton = $('refresh-with-descriptions');
+const descriptionLimitMessage = 'Monthly description limit reached. You can still use Refresh Places.';
 const surface = $('trip-google-map');
 const results = $('trip-google-results');
 const count = $('trip-google-count');
@@ -25,6 +27,7 @@ function setOpen(value) {
   open = value;
   surface.hidden = !value;
   directory.hidden = !value;
+  descriptionsButton.hidden = !value;
   $('count').hidden = value;
   $('places').hidden = value;
   for (const id of ['map', 'legend', 'reset-map', 'map-status']) $(id).hidden = value;
@@ -173,10 +176,13 @@ function showPlaces(places, Marker) {
       content.append(category);
     }
     content.append(heading);
-    const summary = bridge.guideSummary(title, point.lat, point.lng);
+    const googleSummary = place.editorialSummary;
+    const hasGoogleSummary = Boolean(googleSummary?.text?.trim());
+    const summary = hasGoogleSummary ? googleSummary.text : bridge.guideSummary(title, point.lat, point.lng);
     if (summary) {
       const description = document.createElement('p');
       description.textContent = summary;
+      if (hasGoogleSummary && googleSummary.languageCode) description.lang = googleSummary.languageCode;
       content.append(description);
     }
     const address = place.formattedAddress?.trim();
@@ -225,7 +231,7 @@ function showPlaces(places, Marker) {
   message('');
 }
 
-async function search(category) {
+async function search(category, withDescriptions = false) {
   const button = $('refresh');
   if (!open || !map || !access || button.disabled) return;
   if (['Saved', 'Visited'].includes(category)) {
@@ -236,21 +242,31 @@ async function search(category) {
   const center = map.getCenter();
   if (!center) return;
   button.disabled = true;
+  descriptionsButton.disabled = true;
   try {
     const cloud = window.tripCloud;
     const { Marker } = await mapFrame.loadMarkers();
     if (!open || expected !== revision) return;
     const response = await cloud.mapsRequest({
       action: 'search', tripId: cloud.active?.id, category,
-      latitude: center.lat(), longitude: center.lng()
+      latitude: center.lat(), longitude: center.lng(), withDescriptions
     });
-    if (open && expected === revision) showPlaces(response.places, Marker);
+    if (!open || expected !== revision) return;
+    showPlaces(response.places, Marker);
+    if (response.descriptionsRemaining === 0) message(descriptionLimitMessage);
+    else if (withDescriptions && response.places.length &&
+        !response.places.some(place => place.editorialSummary?.text?.trim())) {
+      message('Google had no descriptions for these results.');
+    }
   } catch (error) {
-    if (open && expected === revision) message(error.code === 'functions/resource-exhausted'
-      ? 'Monthly search limit reached. OpenStreetMap is still available.'
-      : 'Google Places is temporarily unavailable.');
+    if (!open || expected !== revision) return;
+    if (error.code === 'functions/resource-exhausted') {
+      message(error.details?.limit === 'descriptions' ? descriptionLimitMessage
+        : 'Monthly search limit reached. OpenStreetMap is still available.');
+    } else message('Google Places is temporarily unavailable.');
   } finally {
     button.disabled = false;
+    descriptionsButton.disabled = false;
   }
 }
 
