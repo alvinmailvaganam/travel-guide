@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin">
+<title>Trip Planner Google Map</title>
+<style>
+html,body,#surface{height:100%;margin:0}
+#surface{background:#e9eee7}
+</style>
+<div id="surface" aria-label="Google Maps"></div>
+<script>
+window.startTripMap = async (key, center, onAuthFailure) => {
+  const maps = ((window.google ||= {}).maps ||= {});
+  const sdkReady = new Promise((resolve, reject) => {
+    maps.__ib__ = resolve;
+    window.gm_authFailure = () => {
+      reject(new Error('Google rejected the browser key.'));
+      onAuthFailure();
+    };
+    const script = document.createElement('script');
+    const url = new URL('https://maps.googleapis.com/maps/api/js');
+    url.search = new URLSearchParams({ libraries: 'maps', key, callback: 'google.maps.__ib__' });
+    script.src = url.toString();
+    script.onerror = () => reject(new Error('Google Maps script download failed.'));
+    document.head.append(script);
+  });
+  await sdkReady;
+  const { Map, InfoWindow } = await maps.importLibrary('maps');
+  const map = new Map(document.getElementById('surface'), {
+    center, zoom: 13, streetViewControl: false,
+    mapTypeControlOptions: { mapTypeIds: ['roadmap', 'satellite', 'terrain'] }
+  });
+  return { map, info: new InfoWindow(), loadMarkers: () => maps.importLibrary('marker') };
+};
+</script>
+</html>
