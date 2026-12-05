@@ -97,7 +97,7 @@ exports.tripMaps = onCall({
       headers: {
         'Content-Type': 'application/json',
         'X-Goog-Api-Key': placesKey.value(),
-        'X-Goog-FieldMask': 'places.id,places.displayName,places.location,places.googleMapsUri,places.attributions'
+        'X-Goog-FieldMask': 'places.id,places.displayName,places.location,places.googleMapsUri,places.attributions,places.primaryTypeDisplayName,places.formattedAddress'
       },
       body: JSON.stringify(search.body),
       signal: AbortSignal.timeout(8000)
