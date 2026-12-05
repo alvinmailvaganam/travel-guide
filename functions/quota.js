@@ -1,6 +1,6 @@
 'use strict';
 
-const limits = Object.freeze({ map: 9500, search: 4750 });
+const limits = Object.freeze({ map: 9500, search: 4750, descriptions: 950 });
 
 function monthlyKey(now) {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -22,4 +22,4 @@ function isAdministrator(token, configuredEmail) {
     token.firebase?.sign_in_provider === 'google.com' && token.email === configuredEmail;
 }
 
-module.exports = { monthlyKey, nextUsage, isAdministrator };
+module.exports = { limits, monthlyKey, nextUsage, isAdministrator };
