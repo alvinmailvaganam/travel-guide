@@ -52,22 +52,47 @@ function updateAccess() {
 
 function loadSdk(key) {
   if (sdkLoad) return sdkLoad;
+  window.google ||= {};
+  const maps = (window.google.maps ||= {});
+  const libraries = ['maps', 'marker'];
+  if (typeof maps.importLibrary === 'function') {
+    return Promise.all(libraries.map(library => maps.importLibrary(library)));
+  }
   sdkLoad = new Promise((resolve, reject) => {
     const url = new URL('https://maps.googleapis.com/maps/api/js');
-    url.search = new URLSearchParams({ key, v: 'quarterly', loading: 'async', callback: 'tripMapsSdkReady', auth_referrer_policy: 'origin' });
+    url.search = new URLSearchParams({
+      key, v: 'quarterly', libraries: libraries.join(','),
+      callback: 'google.maps.tripPlannerReady', auth_referrer_policy: 'origin'
+    });
     const script = document.createElement('script');
-    const timeout = setTimeout(() => reject(new Error('Google Maps took too long to load.')), 12000);
-    window.tripMapsSdkReady = () => { clearTimeout(timeout); resolve(); };
-    window.gm_authFailure = () => {
+    const fail = () => {
       clearTimeout(timeout);
-      reject(new Error('Google Maps authorization failed.'));
+      script.remove();
+      reject(new Error('Google Maps could not load.'));
+    };
+    const timeout = setTimeout(fail, 12000);
+    const placeholder = library => sdkLoad.then(() => maps.importLibrary(library));
+    maps.importLibrary = placeholder;
+    maps.tripPlannerReady = () => {
+      if (maps.importLibrary === placeholder) return fail();
+      clearTimeout(timeout);
+      Promise.all(libraries.map(library => maps.importLibrary(library))).then(resolve, reject);
+    };
+    window.gm_authFailure = () => {
+      fail();
       if (open) setOpen(false);
       message('Google Maps is unavailable. OpenStreetMap is still available.');
     };
     script.src = url.href;
-    script.onerror = () => { clearTimeout(timeout); reject(new Error('Google Maps did not load.')); };
+    script.async = true;
+    script.onerror = fail;
     document.head.append(script);
-  }).catch(error => { sdkLoad = undefined; throw error; });
+  }).catch(error => {
+    delete maps.importLibrary;
+    delete maps.tripPlannerReady;
+    sdkLoad = undefined;
+    throw error;
+  });
   return sdkLoad;
 }
 
