@@ -74,7 +74,7 @@ const PLACE_COORDS = {
   "Cenote Escondido": [20.19387,-87.4987,"https://www.openstreetmap.org/node/8072900195"],
   "Cenote Dos Ojos": [20.32473,-87.39061,"https://www.openstreetmap.org/node/732995989"],
   "Cenote Taak Bi Ha": [20.32469,-87.39354,"https://www.openstreetmap.org/node/5999853285"],
-  "Cenote Zacil-Ha": [20.27441,-87.48808,"https://mapcarta.com/35966506"],
+  "Cenote Zacil-Ha": [20.27441,-87.48831,"https://mapcarta.com/35966506"],
   "Museo de la Costa Oriental": [20.225912,-87.437844,"https://sic.cultura.gob.mx/ficha.php?table=museo&table_id=2454"],
   "Cenote Calavera": [20.2278,-87.458,"https://rivieramaya.guide/es/map/?place=cenote-nicte-ha"],
   "Cenote Cristal": [20.20031,-87.5006,"https://www.openstreetmap.org/node/4698101189"],
