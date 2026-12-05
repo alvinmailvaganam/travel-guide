@@ -5,9 +5,15 @@ service cloud.firestore {
       return request.auth != null && request.auth.token.email_verified == true
         && request.auth.token.email is string;
     }
-    function member(data) {
-      return signedIn() && (data.ownerUid == request.auth.uid ||
-        (data.memberEmail != '' && data.memberEmail == request.auth.token.email));
+    function admin() {
+      return signedIn() && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email == get(/databases/$(database)/documents/settings/tripAdmin).data.email;
+    }
+    function myGrant(tripId) {
+      return /databases/$(database)/documents/trips/$(tripId)/guests/$(request.auth.token.email.lower());
+    }
+    function ownedTrip(tripId) {
+      return admin() && get(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid;
     }
     function validPlan(p) {
       return p is map && p.keys().hasAll(['start','end','hotel','notes','pin','items','savedPlaces'])
@@ -38,16 +44,34 @@ service cloud.firestore {
         && d.destination.bounds is list && d.destination.bounds.size() == 4
         && d.updatedAt == request.time && validPlan(d.plan);
     }
+    match /settings/tripAdmin {
+      allow get: if admin();
+    }
     match /trips/{tripId} {
-      allow get, list: if member(resource.data);
-      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid
+      allow get: if (admin() && resource.data.ownerUid == request.auth.uid)
+        || (signedIn() && exists(myGrant(tripId)));
+      allow list: if admin() && resource.data.ownerUid == request.auth.uid;
+      allow create: if admin() && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.memberEmail == '' && validTrip(request.resource.data);
+      allow update: if ((admin() && resource.data.ownerUid == request.auth.uid)
+        || (signedIn() && get(myGrant(tripId)).data.role == 'editor'))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['plan','updatedAt'])
         && validTrip(request.resource.data);
-      allow update: if member(resource.data) && validTrip(request.resource.data)
-        && request.resource.data.ownerUid == resource.data.ownerUid
-        && request.resource.data.destination == resource.data.destination
-        && (request.auth.uid == resource.data.ownerUid ||
-          request.resource.data.memberEmail == resource.data.memberEmail);
-      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      allow delete: if admin() && resource.data.ownerUid == request.auth.uid;
+      match /guests/{email} {
+        allow get: if ownedTrip(tripId) || (signedIn() && request.auth.token.email.lower() == email);
+        allow list: if ownedTrip(tripId);
+        allow create, update: if ownedTrip(tripId) && email == email.lower()
+          && request.resource.data.keys().hasOnly(['role'])
+          && request.resource.data.role in ['viewer','editor'];
+        allow delete: if ownedTrip(tripId);
+      }
+    }
+    match /mailboxes/{email}/invitations/{tripId} {
+      allow read: if signedIn() && request.auth.token.email.lower() == email;
+      allow create, update: if ownedTrip(tripId) && request.resource.data.keys().hasOnly(['invited'])
+        && request.resource.data.invited == true;
+      allow delete: if ownedTrip(tripId);
     }
     match /{document=**} { allow read, write: if false; }
   }
