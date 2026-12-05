@@ -61,7 +61,7 @@ function createMapFrame(key, center, expected) {
   frame.title = 'Interactive Google Map';
   frame.referrerPolicy = 'strict-origin';
   frame.style.cssText = 'display:block;width:100%;height:100%;border:0';
-  frame.src = './google-map-frame.html?v=1';
+  frame.src = './google-map-frame.html?v=2';
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       frame.remove();
@@ -199,8 +199,8 @@ function showPlaces(places, Marker) {
 async function search(category) {
   const button = $('refresh');
   if (!open || !map || !access || button.disabled) return;
-  if (['Saved', 'Visited', 'Street', 'Vegetarian', 'GlutenFree'].includes(category)) {
-    message('Choose another category for Google Places or use OpenStreetMap for this filter.');
+  if (['Saved', 'Visited'].includes(category)) {
+    message('Switch to OpenStreetMap to view your saved or visited places.');
     return;
   }
   const expected = revision;
