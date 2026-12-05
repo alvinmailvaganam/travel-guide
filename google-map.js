@@ -54,18 +54,20 @@ function loadSdk(key) {
   if (sdkLoad) return sdkLoad;
   sdkLoad = new Promise((resolve, reject) => {
     const url = new URL('https://maps.googleapis.com/maps/api/js');
-    url.search = new URLSearchParams({ key, v: 'weekly', loading: 'async', callback: 'tripMapsSdkReady', auth_referrer_policy: 'origin' });
+    url.search = new URLSearchParams({ key, v: 'quarterly', loading: 'async', callback: 'tripMapsSdkReady', auth_referrer_policy: 'origin' });
     const script = document.createElement('script');
-    window.tripMapsSdkReady = resolve;
+    const timeout = setTimeout(() => reject(new Error('Google Maps took too long to load.')), 12000);
+    window.tripMapsSdkReady = () => { clearTimeout(timeout); resolve(); };
     window.gm_authFailure = () => {
+      clearTimeout(timeout);
       reject(new Error('Google Maps authorization failed.'));
       if (open) setOpen(false);
       message('Google Maps is unavailable. OpenStreetMap is still available.');
     };
     script.src = url.href;
-    script.onerror = reject;
+    script.onerror = () => { clearTimeout(timeout); reject(new Error('Google Maps did not load.')); };
     document.head.append(script);
-  });
+  }).catch(error => { sdkLoad = undefined; throw error; });
   return sdkLoad;
 }
 
