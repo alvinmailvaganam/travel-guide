@@ -1,6 +1,6 @@
 // Firebase public web configuration. Never put admin credentials here.
 // Enable only after Google sign-in and restrictive Firestore rules are published and tested.
-export const cloudEnabled = false;
+export const cloudEnabled = true;
 export const firebaseConfig = {
   apiKey: "AIzaSyAO1JfNNDkL15NHE3FmvzRtOCLHwTlYM0c",
   authDomain: "trip-planner-9dcad.firebaseapp.com",
