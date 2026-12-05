@@ -143,8 +143,12 @@ function initialize(){
 }
 async function startFirebase(){
  const root='https://www.gstatic.com/firebasejs/13.4.0/';
- const [appLib,authLib,dbLib]=await Promise.all([import(root+'firebase-app.js'),import(root+'firebase-auth.js'),import(root+'firebase-firestore.js')]);
- sdk={...appLib,...authLib,...dbLib};const app=sdk.initializeApp(firebaseConfig);auth=sdk.getAuth(app);db=sdk.getFirestore(app);
+ const [appLib,authLib,dbLib,functionsLib]=await Promise.all([import(root+'firebase-app.js'),import(root+'firebase-auth.js'),import(root+'firebase-firestore.js'),import(root+'firebase-functions.js')]);
+ sdk={...appLib,...authLib,...dbLib,...functionsLib};const app=sdk.initializeApp(firebaseConfig);auth=sdk.getAuth(app);db=sdk.getFirestore(app);
+ C.mapsRequest=async data=>{
+   const reply=await sdk.httpsCallable(sdk.getFunctions(app,'northamerica-northeast1'),'tripMaps')(data);
+   return reply.data;
+ };
  await sdk.setPersistence(auth,sdk.browserSessionPersistence);
  if(sdk.isSignInWithEmailLink(auth,location.href)){
    incomingLink=location.href;
