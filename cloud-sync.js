@@ -49,13 +49,11 @@ async function authChanged(u){
  $('plan-date').value=''; $('plan-time').value=''; $('custom-plan').value='';
  $('share-private').checked=false;
  $('cloud-list').replaceChildren();
- $('guest-password').value='';
- $('cloud-auth').hidden=!!u;
- $('verify-actions').hidden=!u||u.emailVerified;
+ $('cloud-auth').hidden=!!u&&u.emailVerified&&!incomingLink;
  $('cloud-signed-in').hidden=!u||!u.emailVerified;
  text('cloud-account','');
  B.refresh();
- if(!u||!u.emailVerified){status(u?'Verify your email, then choose “I verified my email”.':'Sign in to open your trips.');return}
+ if(!u||!u.emailVerified){status(incomingLink?'Enter the same email address that received this link.':'Sign in to open your trips.');return}
  try{
    const token=await u.getIdTokenResult();
    let administrator=false;
@@ -149,6 +147,15 @@ async function startFirebase(){
  const [appLib,authLib,dbLib]=await Promise.all([import(root+'firebase-app.js'),import(root+'firebase-auth.js'),import(root+'firebase-firestore.js')]);
  sdk={...appLib,...authLib,...dbLib};const app=sdk.initializeApp(firebaseConfig);auth=sdk.getAuth(app);db=sdk.getFirestore(app);
  await sdk.setPersistence(auth,sdk.browserSessionPersistence);
+ if(sdk.isSignInWithEmailLink(auth,location.href)){
+   incomingLink=location.href;
+   const clean=new URL(location.href);
+   for(const key of ['oobCode','apiKey','mode','lang','continueUrl','tenantId'])clean.searchParams.delete(key);
+   history.replaceState(null,'',clean.pathname+clean.search+clean.hash);
+   B.openPlan();
+   $('email-form').closest('details').open=true;
+   $('email-submit').textContent='Finish signing in';
+ }
  sdk.onAuthStateChanged(auth,authChanged);
 }
 async function openTrip(id){if(!user||!closeTrip())return;const token=++opening,uid=user.uid;try{const ref=sdk.doc(db,'trips',id),snap=await sdk.getDocFromServer(ref);if(token!==opening||user?.uid!==uid)return;if(!snap.exists())throw Error('Trip not found.');const d=snap.data();
@@ -178,22 +185,35 @@ $('cloud-delete').onclick=async()=>{
    batch.delete(sdk.doc(db,'trips',id));await batch.commit();closeTrip(true);await listTrips();
  }catch(e){report(e)}
 };
-const emailInput=$('guest-email'),passwordInput=$('guest-password');
-async function emailAction(action){
+let incomingLink=null;
+const emailInput=$('guest-email'),emailSubmit=$('email-submit');
+$('email-form').onsubmit=async event=>{
+ event.preventDefault();
+ if(!emailInput.reportValidity()||emailSubmit.disabled)return;
+ emailSubmit.disabled=true;
+ const email=emailInput.value.trim();
  try{
-   if(!emailInput.reportValidity())return;
-   const email=emailInput.value.trim(),password=passwordInput.value;
-   if(action!=='reset'&&!passwordInput.reportValidity())return;
    await initialize();
-   if(action==='reset'){await sdk.sendPasswordResetEmail(auth,email);status('If this address has an account, check your inbox for a reset email.');return}
-   await sdk.signInWithEmailAndPassword(auth,email,password);
- }catch(e){report(e)}finally{passwordInput.value=''}
-}
-$('email-form').onsubmit=e=>{e.preventDefault();emailAction('login')};
-$('email-reset').onclick=()=>emailAction('reset');
-$('verify-resend').onclick=async()=>{try{await sdk.sendEmailVerification(auth.currentUser);status('Verification email sent.')}catch(e){report(e)}};
-$('verify-check').onclick=async()=>{try{const u=auth.currentUser;await u.reload();await u.getIdToken(true);await authChanged(u)}catch(e){report(e)}};
-$('verify-exit').onclick=()=>sdk.signOut(auth).catch(report);
+   if(incomingLink){
+     const result=await sdk.signInWithEmailLink(auth,email,incomingLink);
+     incomingLink=null;
+     emailSubmit.textContent='Email me a sign-in link';
+     emailInput.value='';
+     await authChanged(result.user);
+   }else{
+     const url=new URL('./',location.href).href;
+     await sdk.sendSignInLinkToEmail(auth,email,{url,handleCodeInApp:true});
+     status('Check your inbox for the sign-in link. Use the same email address when you open it.');
+   }
+ }catch(e){
+   if(e.code==='auth/expired-action-code'||e.code==='auth/invalid-action-code'){
+     incomingLink=null;emailSubmit.textContent='Email me a sign-in link';
+     status('This link could not be used. Check the address or request a fresh link.');
+   }else if(e.code==='auth/quota-exceeded'||e.code==='auth/too-many-requests'){
+     status('Firebase has temporarily limited sign-in emails. Try again later.');
+   }else report(e);
+ }finally{emailSubmit.disabled=false}
+};
 $('cloud-login').onclick=async()=>{if(!cloudEnabled){status('Cloud setup is not activated yet. Your local plans are unaffected.');return}try{await initialize();await sdk.signInWithPopup(auth,new sdk.GoogleAuthProvider())}catch(e){report(e)}};
 $('cloud-signout').onclick=async()=>{if(!closeTrip())return;try{await sdk.signOut(auth)}catch(e){report(e)}};
 window.addEventListener('beforeunload',e=>{if(C.dirty){e.preventDefault();e.returnValue=''}});
