@@ -125,6 +125,15 @@ toggle.onclick = async () => {
   }
 };
 
+const resultPin = {
+  path: 'M 0,0 C -2,-4 -10,-10 -10,-17 A 10,10 0 0 1 10,-17 C 10,-10 2,-4 0,0 Z M 4,-17 A 4,4 0 1 0 -4,-17 A 4,4 0 1 0 4,-17 Z',
+  fillColor: '#176c69',
+  fillOpacity: 1,
+  strokeColor: '#fff',
+  strokeWeight: 2,
+  scale: 1.15
+};
+
 function showPlaces(places, Marker) {
   clearResults();
   let selectedCard;
@@ -133,7 +142,7 @@ function showPlaces(places, Marker) {
     if (!Number.isFinite(point.lat) || !Number.isFinite(point.lng)) continue;
 
     const title = place.displayName?.text || 'Place';
-    const pin = new Marker({ map, position: point, title });
+    const pin = new Marker({ map, position: point, title, icon: resultPin });
     pins.push(pin);
     const card = document.createElement('article');
     card.className = 'place';
@@ -164,6 +173,12 @@ function showPlaces(places, Marker) {
       content.append(category);
     }
     content.append(heading);
+    const summary = bridge.guideSummary(title, point.lat, point.lng);
+    if (summary) {
+      const description = document.createElement('p');
+      description.textContent = summary;
+      content.append(description);
+    }
     const address = place.formattedAddress?.trim();
     if (address) {
       const detail = document.createElement('p');
