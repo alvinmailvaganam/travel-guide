@@ -156,7 +156,21 @@ function showPlaces(places, Marker) {
     link.rel = 'noopener noreferrer';
     link.textContent = 'Open in Google Maps ↗';
     actions.append(locate, link);
-    content.append(heading, actions);
+    const type = place.primaryTypeDisplayName?.text?.trim();
+    if (type && type.toLowerCase() !== title.trim().toLowerCase()) {
+      const category = document.createElement('div');
+      category.className = 'category';
+      category.textContent = type;
+      content.append(category);
+    }
+    content.append(heading);
+    const address = place.formattedAddress?.trim();
+    if (address) {
+      const detail = document.createElement('p');
+      detail.textContent = address;
+      content.append(detail);
+    }
+    content.append(actions);
 
     for (const attribution of place.attributions || []) {
       if (!attribution.provider) continue;
