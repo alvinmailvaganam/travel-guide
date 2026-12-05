@@ -27,7 +27,6 @@ function renderState(){
  grid.hidden=!a&&!C.admin;
  grid.inert=!editable||saving;
  $('plan-lock').hidden=!grid.hidden;
- $('set-pin').disabled=!editable;
  $('cloud-create').hidden=!C.admin;
  $('local-plan-help').hidden=!C.admin||!!a;
  $('cloud-active').hidden=!a;
