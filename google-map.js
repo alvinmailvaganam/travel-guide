@@ -4,7 +4,7 @@ const surface = $('trip-google-map');
 const results = $('trip-google-results');
 const status = $('trip-google-status');
 const bridge = window.tripPlannerBridge;
-let map, sdkLoad, info, pins = [], open = false, access = '', revision = 0;
+let map, mapFrame, info, pins = [], open = false, access = '', revision = 0;
 
 function message(text) {
   status.textContent = text;
@@ -46,49 +46,41 @@ function updateAccess() {
   if (open) setOpen(false);
   surface.replaceChildren();
   map = undefined;
+  mapFrame = undefined;
   info = undefined;
   message('');
 }
 
-function loadSdk(key) {
-  if (sdkLoad) return sdkLoad;
-  window.google ||= {};
-  const maps = (window.google.maps ||= {});
-  if (!maps.importLibrary) {
-    let scriptReady;
-    const libraries = new Set();
-    maps.importLibrary = (name, ...args) => {
-      libraries.add(name);
-      scriptReady ||= new Promise((resolve, reject) => {
-        queueMicrotask(() => {
-          const url = new URL('https://maps.googleapis.com/maps/api/js');
-          url.search = new URLSearchParams({
-            libraries: [...libraries].join(','),
-            key,
-            callback: 'google.maps.__ib__'
-          });
-          const script = document.createElement('script');
-          maps.__ib__ = resolve;
-          script.src = url.href;
-          script.onerror = () => reject(new Error('Chrome could not download the Google Maps script.'));
-          document.head.append(script);
+function createMapFrame(key, center, expected) {
+  const frame = document.createElement('iframe');
+  frame.title = 'Interactive Google Map';
+  frame.referrerPolicy = 'strict-origin';
+  frame.style.cssText = 'display:block;width:100%;height:100%;border:0';
+  frame.src = './google-map-frame.html?v=1';
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      frame.remove();
+      reject(new Error('The Google map frame did not finish starting.'));
+    }, 18000);
+    frame.addEventListener('load', async () => {
+      try {
+        if (expected !== revision) throw new Error('Map access changed.');
+        const instance = await frame.contentWindow.startTripMap(key, center, () => {
+          if (expected !== revision || !open) return;
+          setOpen(false);
+          clearResults();
+          message('Google rejected Maps authorization. OpenStreetMap is still available.');
         });
-      });
-      return scriptReady.then(() => maps.importLibrary(name, ...args));
-    };
-  }
-
-  sdkLoad = new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('Google Maps did not finish starting.')), 15000);
-    window.gm_authFailure = () => {
-      clearTimeout(timeout);
-      reject(new Error('Google rejected Maps authorization for this site.'));
-      if (open) setOpen(false);
-      message('Google rejected Maps authorization. OpenStreetMap is still available.');
-    };
-    maps.importLibrary('maps').then(resolve, reject).finally(() => clearTimeout(timeout));
+        clearTimeout(timeout);
+        resolve(instance);
+      } catch (e) {
+        clearTimeout(timeout);
+        frame.remove();
+        reject(e);
+      }
+    }, { once: true });
+    surface.replaceChildren(frame);
   });
-  return sdkLoad;
 }
 
 toggle.onclick = async () => {
@@ -107,15 +99,13 @@ toggle.onclick = async () => {
       const cloud = window.tripCloud;
       const { browserKey } = await cloud.mapsRequest({ action: 'map', tripId: cloud.active?.id });
       if (expected !== revision) return;
-      const { Map: GoogleMap, InfoWindow } = await loadSdk(browserKey);
-      if (expected !== revision) return;
-      setOpen(true);
       const [lat, lng] = bridge.current().center;
-      map = new GoogleMap(surface, {
-        center: { lat, lng }, zoom: 13, streetViewControl: false,
-        mapTypeControlOptions: { mapTypeIds: ['roadmap', 'satellite', 'terrain'] }
-      });
-      info = new InfoWindow();
+      const instance = await createMapFrame(browserKey, { lat, lng }, expected);
+      if (expected !== revision) return;
+      mapFrame = instance;
+      map = instance.map;
+      info = instance.info;
+      setOpen(true);
     } else setOpen(true);
     message('Move the map, choose a category, then click Refresh Places.');
   } catch (error) {
@@ -152,7 +142,7 @@ function showPlaces(places, Marker) {
     }
     results.append(row);
     pin.addListener('click', () => {
-      const panel = document.createElement('div');
+      const panel = surface.querySelector('iframe').contentDocument.createElement('div');
       panel.append(...Array.from(row.childNodes, node => node.cloneNode(true)));
       info.setContent(panel);
       info.open({ anchor: pin, map });
@@ -174,7 +164,7 @@ async function search(category) {
   button.disabled = true;
   try {
     const cloud = window.tripCloud;
-    const { Marker } = await google.maps.importLibrary('marker');
+    const { Marker } = await mapFrame.loadMarkers();
     if (!open || expected !== revision) return;
     const response = await cloud.mapsRequest({
       action: 'search', tripId: cloud.active?.id, category,
