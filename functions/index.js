@@ -10,6 +10,11 @@ initializeApp();
 const db = getFirestore();
 const browserKey = defineSecret('TRIP_MAPS_BROWSER_KEY');
 const placesKey = defineSecret('TRIP_PLACES_SERVER_KEY');
+const textQueries = {
+  Street: 'street food and food stalls',
+  Vegetarian: 'vegetarian and vegan restaurants',
+  GlutenFree: 'gluten-free restaurants'
+};
 const placeTypes = {
   Food: ['restaurant'], Coffee: ['cafe'], Nightlife: ['bar', 'night_club'],
   Dive: ['bar', 'pub'], Clubs: ['night_club'], Wildlife: ['zoo', 'aquarium'],
@@ -36,20 +41,27 @@ async function requireAccess(auth, tripId, tx) {
   }
 }
 
-function requestBody(data) {
+function prepareSearch(data) {
   const { latitude, longitude, category } = data;
   if (!Number.isFinite(latitude) || Math.abs(latitude) > 90 ||
       !Number.isFinite(longitude) || Math.abs(longitude) > 180) {
     throw new HttpsError('invalid-argument', 'Choose a valid map area.');
   }
+  const area = { circle: { center: { latitude, longitude }, radius: 4000 } };
+  if (Object.hasOwn(textQueries, category)) {
+    return { method: 'searchText', body: { textQuery: textQueries[category], pageSize: 20, locationBias: area } };
+  }
   if (category !== 'All' && !Object.hasOwn(placeTypes, category)) {
     throw new HttpsError('invalid-argument', 'Choose a supported search category.');
   }
   return {
-    maxResultCount: 20,
-    rankPreference: 'DISTANCE',
-    locationRestriction: { circle: { center: { latitude, longitude }, radius: 4000 } },
-    ...(category === 'All' ? {} : { includedTypes: placeTypes[category] })
+    method: 'searchNearby',
+    body: {
+      maxResultCount: 20,
+      rankPreference: 'DISTANCE',
+      locationRestriction: area,
+      ...(category === 'All' ? {} : { includedTypes: placeTypes[category] })
+    }
   };
 }
 
@@ -65,7 +77,7 @@ exports.tripMaps = onCall({
   if (action !== 'map' && action !== 'search') {
     throw new HttpsError('invalid-argument', 'Choose a map action.');
   }
-  const body = action === 'search' ? requestBody(data) : null;
+  const search = action === 'search' ? prepareSearch(data) : null;
   const month = db.collection('mapsUsage').doc(monthlyKey(new Date()));
   await db.runTransaction(async tx => {
     await requireAccess(request.auth, tripId, tx);
@@ -80,17 +92,18 @@ exports.tripMaps = onCall({
 
   let result;
   try {
-    result = await fetch('https://places.googleapis.com/v1/places:searchNearby', {
+    result = await fetch('https://places.googleapis.com/v1/places:' + search.method, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-Goog-Api-Key': placesKey.value(),
         'X-Goog-FieldMask': 'places.id,places.displayName,places.location,places.googleMapsUri,places.attributions'
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(search.body),
       signal: AbortSignal.timeout(8000)
     });
     if (result.ok) return { places: (await result.json()).places ?? [] };
+    console.warn('Trip Planner Places search failed', { category: data.category, method: search.method, status: result.status });
   } catch {
     throw new HttpsError('unavailable', 'Google Places is temporarily unavailable.');
   }

@@ -29,6 +29,9 @@ window.startTripMap = async (key, center, onAuthFailure) => {
   const { Map, InfoWindow } = await maps.importLibrary('maps');
   const map = new Map(document.getElementById('surface'), {
     center, zoom: 13, streetViewControl: false,
+    cameraControl: false,
+    zoomControl: true,
+    zoomControlOptions: { position: maps.ControlPosition.RIGHT_BOTTOM },
     mapTypeControlOptions: { mapTypeIds: ['roadmap', 'satellite', 'terrain'] }
   });
   return { map, info: new InfoWindow(), loadMarkers: () => maps.importLibrary('marker') };
