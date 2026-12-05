@@ -4,7 +4,7 @@ const { initializeApp } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { defineSecret } = require('firebase-functions/params');
-const { monthlyKey, nextUsage, isAdministrator } = require('./quota');
+const { limits, monthlyKey, nextUsage, isAdministrator } = require('./quota');
 
 initializeApp();
 const db = getFirestore();
@@ -78,31 +78,48 @@ exports.tripMaps = onCall({
     throw new HttpsError('invalid-argument', 'Choose a map action.');
   }
   const search = action === 'search' ? prepareSearch(data) : null;
-  const month = db.collection('mapsUsage').doc(monthlyKey(new Date()));
-  await db.runTransaction(async tx => {
+  const withDescriptions = action === 'search' && data.withDescriptions === true;
+  const descriptionsRemaining = await db.runTransaction(async tx => {
     await requireAccess(request.auth, tripId, tx);
-    const count = nextUsage((await tx.get(month)).data(), action);
+    const month = db.collection('mapsUsage').doc(monthlyKey(new Date()));
+    const usage = (await tx.get(month)).data();
+    const count = nextUsage(usage, action);
     if (count === null) {
       throw new HttpsError('resource-exhausted',
         action === 'map' ? 'Monthly map limit reached.' : 'Monthly search limit reached.');
     }
-    tx.set(month, { [action]: count }, { merge: true });
+    if (!withDescriptions) {
+      tx.set(month, { [action]: count }, { merge: true });
+      return null;
+    }
+
+    const descriptions = nextUsage(usage, 'descriptions');
+    if (descriptions === null) {
+      throw new HttpsError('resource-exhausted', 'Monthly description limit reached.',
+        { limit: 'descriptions' });
+    }
+    tx.set(month, { search: count, descriptions }, { merge: true });
+    return limits.descriptions - descriptions;
   });
   if (action === 'map') return { browserKey: browserKey.value() };
 
   let result;
   try {
+    const fields = 'places.id,places.displayName,places.location,places.googleMapsUri,places.attributions,places.primaryTypeDisplayName,places.formattedAddress';
     result = await fetch('https://places.googleapis.com/v1/places:' + search.method, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-Goog-Api-Key': placesKey.value(),
-        'X-Goog-FieldMask': 'places.id,places.displayName,places.location,places.googleMapsUri,places.attributions,places.primaryTypeDisplayName,places.formattedAddress'
+        'X-Goog-FieldMask': withDescriptions ? fields + ',places.editorialSummary' : fields
       },
       body: JSON.stringify(search.body),
       signal: AbortSignal.timeout(8000)
     });
-    if (result.ok) return { places: (await result.json()).places ?? [] };
+    if (result.ok) {
+      const { places = [] } = await result.json();
+      return withDescriptions ? { places, descriptionsRemaining } : { places };
+    }
     console.warn('Trip Planner Places search failed', { category: data.category, method: search.method, status: result.status });
   } catch {
     throw new HttpsError('unavailable', 'Google Places is temporarily unavailable.');
