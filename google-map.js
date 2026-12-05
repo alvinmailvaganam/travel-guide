@@ -2,6 +2,8 @@ const $ = id => document.getElementById(id);
 const toggle = $('google-map-toggle');
 const surface = $('trip-google-map');
 const results = $('trip-google-results');
+const count = $('trip-google-count');
+const directory = $('trip-google-directory');
 const status = $('trip-google-status');
 const bridge = window.tripPlannerBridge;
 let map, mapFrame, info, pins = [], open = false, access = '', revision = 0;
@@ -16,12 +18,15 @@ function clearResults() {
   for (const pin of pins) pin.setMap(null);
   pins = [];
   results.replaceChildren();
+  count.textContent = ' · Click Refresh Places to search this area.';
 }
 
 function setOpen(value) {
   open = value;
   surface.hidden = !value;
-  results.hidden = !value;
+  directory.hidden = !value;
+  $('count').hidden = value;
+  $('places').hidden = value;
   for (const id of ['map', 'legend', 'reset-map', 'map-status']) $(id).hidden = value;
   $('refresh-help').hidden = value || !access;
   toggle.textContent = value ? 'Use OpenStreetMap' : 'Open Google Map';
@@ -122,33 +127,73 @@ toggle.onclick = async () => {
 
 function showPlaces(places, Marker) {
   clearResults();
+  let selectedCard;
   for (const place of places) {
     const point = { lat: place.location?.latitude, lng: place.location?.longitude };
     if (!Number.isFinite(point.lat) || !Number.isFinite(point.lng)) continue;
+
     const title = place.displayName?.text || 'Place';
     const pin = new Marker({ map, position: point, title });
     pins.push(pin);
-    const row = document.createElement('li');
+    const card = document.createElement('article');
+    card.className = 'place';
+    card.style.gridTemplateColumns = 'minmax(0,1fr)';
+    const content = document.createElement('div');
+    const heading = document.createElement('h3');
+    heading.textContent = title;
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const locate = document.createElement('button');
+    locate.type = 'button';
+    locate.textContent = 'Show on Map';
+    locate.setAttribute('aria-label', 'Show ' + title + ' on map');
+
     const link = document.createElement('a');
     link.href = 'https://www.google.com/maps/search/?' + new URLSearchParams({
       api: '1', query: title, query_place_id: place.id
     });
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
-    link.textContent = title;
-    row.append(link);
+    link.textContent = 'Open in Google Maps ↗';
+    actions.append(locate, link);
+    content.append(heading, actions);
+
     for (const attribution of place.attributions || []) {
-      if (attribution.provider) row.append(' · ' + attribution.provider);
+      if (!attribution.provider) continue;
+      const credit = document.createElement('p');
+      const href = attribution.providerUri;
+      if (typeof href === 'string' && /^https?:\/\//i.test(href)) {
+        const source = document.createElement('a');
+        source.href = href;
+        source.target = '_blank';
+        source.rel = 'noopener noreferrer';
+        source.textContent = attribution.provider;
+        credit.append(source);
+      } else credit.textContent = attribution.provider;
+      content.append(credit);
     }
-    results.append(row);
-    pin.addListener('click', () => {
+    card.append(content);
+    results.append(card);
+
+    function highlight() {
+      selectedCard?.classList.remove('chosen');
+      card.classList.add('chosen');
+      selectedCard = card;
       const panel = surface.querySelector('iframe').contentDocument.createElement('div');
-      panel.append(...Array.from(row.childNodes, node => node.cloneNode(true)));
+      const destination = link.cloneNode(true);
+      destination.textContent = title;
+      panel.append(destination);
       info.setContent(panel);
       info.open({ anchor: pin, map });
-    });
+    }
+    locate.onclick = () => {
+      map.panTo(point);
+      highlight();
+    };
+    pin.addListener('click', highlight);
   }
-  message(pins.length ? pins.length + ' places from Google Maps.' : 'Google found no places in this area.');
+  count.textContent = pins.length ? ' · ' + pins.length + (pins.length === 1 ? ' place' : ' places') : ' · No places found in this area.';
+  message('');
 }
 
 async function search(category) {
