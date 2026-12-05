@@ -51,53 +51,42 @@ function updateAccess() {
 }
 
 function loadSdk(key) {
-  if (typeof window.google?.maps?.Map === 'function') return Promise.resolve();
   if (sdkLoad) return sdkLoad;
+  window.google ||= {};
+  const maps = (window.google.maps ||= {});
+  if (!maps.importLibrary) {
+    let scriptReady;
+    const libraries = new Set();
+    maps.importLibrary = (name, ...args) => {
+      libraries.add(name);
+      scriptReady ||= new Promise((resolve, reject) => {
+        queueMicrotask(() => {
+          const url = new URL('https://maps.googleapis.com/maps/api/js');
+          url.search = new URLSearchParams({
+            libraries: [...libraries].join(','),
+            key,
+            callback: 'google.maps.__ib__'
+          });
+          const script = document.createElement('script');
+          maps.__ib__ = resolve;
+          script.src = url.href;
+          script.onerror = () => reject(new Error('Chrome could not download the Google Maps script.'));
+          document.head.append(script);
+        });
+      });
+      return scriptReady.then(() => maps.importLibrary(name, ...args));
+    };
+  }
 
   sdkLoad = new Promise((resolve, reject) => {
-    window.google ||= {};
-    const maps = (window.google.maps ||= {});
-    const url = new URL('https://maps.googleapis.com/maps/api/js');
-    url.search = new URLSearchParams({
-      key, v: 'quarterly', libraries: 'maps,marker',
-      callback: 'google.maps.tripPlannerReady', loading: 'async',
-      auth_referrer_policy: 'origin'
-    });
-
-    const script = document.createElement('script');
-    let loadStarted = false;
-    let libraryError;
-    const finish = error => {
-      clearTimeout(timeout);
-      clearInterval(check);
-      if (error) reject(error);
-      else resolve();
-    };
-    const ready = () => {
-      if (typeof maps.Map === 'function' && typeof maps.InfoWindow === 'function') finish();
-    };
-    const check = setInterval(ready, 150);
-    const timeout = setTimeout(() => {
-      finish(libraryError || new Error(loadStarted
-        ? 'Google downloaded the Maps script, but the map library did not start.'
-        : 'Google did not finish downloading the Maps script.'));
-    }, 20000);
-    maps.tripPlannerReady = ready;
+    const timeout = setTimeout(() => reject(new Error('Google Maps did not finish starting.')), 15000);
     window.gm_authFailure = () => {
-      finish(new Error('Google rejected Maps authorization for this site.'));
+      clearTimeout(timeout);
+      reject(new Error('Google rejected Maps authorization for this site.'));
       if (open) setOpen(false);
       message('Google rejected Maps authorization. OpenStreetMap is still available.');
     };
-    script.onload = () => {
-      loadStarted = true;
-      ready();
-      if (typeof maps.Map !== 'function' && typeof maps.importLibrary === 'function') {
-        maps.importLibrary('maps').then(ready, error => { libraryError = error; });
-      }
-    };
-    script.onerror = () => finish(new Error('Chrome could not download the Google Maps script.'));
-    script.src = url.href;
-    document.head.append(script);
+    maps.importLibrary('maps').then(resolve, reject).finally(() => clearTimeout(timeout));
   });
   return sdkLoad;
 }
@@ -118,15 +107,15 @@ toggle.onclick = async () => {
       const cloud = window.tripCloud;
       const { browserKey } = await cloud.mapsRequest({ action: 'map', tripId: cloud.active?.id });
       if (expected !== revision) return;
-      await loadSdk(browserKey);
+      const { Map: GoogleMap, InfoWindow } = await loadSdk(browserKey);
       if (expected !== revision) return;
       setOpen(true);
       const [lat, lng] = bridge.current().center;
-      map = new google.maps.Map(surface, {
+      map = new GoogleMap(surface, {
         center: { lat, lng }, zoom: 13, streetViewControl: false,
         mapTypeControlOptions: { mapTypeIds: ['roadmap', 'satellite', 'terrain'] }
       });
-      info = new google.maps.InfoWindow();
+      info = new InfoWindow();
     } else setOpen(true);
     message('Move the map, choose a category, then click Refresh Places.');
   } catch (error) {
@@ -141,13 +130,13 @@ toggle.onclick = async () => {
   }
 };
 
-function showPlaces(places) {
+function showPlaces(places, Marker) {
   clearResults();
   for (const place of places) {
     const point = { lat: place.location?.latitude, lng: place.location?.longitude };
     if (!Number.isFinite(point.lat) || !Number.isFinite(point.lng)) continue;
     const title = place.displayName?.text || 'Place';
-    const pin = new google.maps.Marker({ map, position: point, title });
+    const pin = new Marker({ map, position: point, title });
     pins.push(pin);
     const row = document.createElement('li');
     const link = document.createElement('a');
@@ -185,11 +174,13 @@ async function search(category) {
   button.disabled = true;
   try {
     const cloud = window.tripCloud;
+    const { Marker } = await google.maps.importLibrary('marker');
+    if (!open || expected !== revision) return;
     const response = await cloud.mapsRequest({
       action: 'search', tripId: cloud.active?.id, category,
       latitude: center.lat(), longitude: center.lng()
     });
-    if (open && expected === revision) showPlaces(response.places);
+    if (open && expected === revision) showPlaces(response.places, Marker);
   } catch (error) {
     if (open && expected === revision) message(error.code === 'functions/resource-exhausted'
       ? 'Monthly search limit reached. OpenStreetMap is still available.'
