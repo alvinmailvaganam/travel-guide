@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const toggle = $('google-map-toggle');
 const descriptionsButton = $('refresh-with-descriptions');
-const descriptionLimitMessage = 'Monthly description limit reached. You can still use Refresh Places.';
+const descriptionLimitMessage = 'Monthly description limit reached.';
 const surface = $('trip-google-map');
 const results = $('trip-google-results');
 const count = $('trip-google-count');
