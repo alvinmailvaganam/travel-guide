@@ -240,6 +240,7 @@ async function search(category, withDescriptions = false) {
   }
   const expected = revision;
   const center = map.getCenter();
+  const viewport = map.getBounds()?.toJSON();
   if (!center) return;
   button.disabled = true;
   descriptionsButton.disabled = true;
@@ -249,7 +250,7 @@ async function search(category, withDescriptions = false) {
     if (!open || expected !== revision) return;
     const response = await cloud.mapsRequest({
       action: 'search', tripId: cloud.active?.id, category,
-      latitude: center.lat(), longitude: center.lng(), withDescriptions
+      latitude: center.lat(), longitude: center.lng(), viewport, withDescriptions
     });
     if (!open || expected !== revision) return;
     showPlaces(response.places, Marker);
