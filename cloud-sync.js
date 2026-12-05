@@ -29,6 +29,7 @@ function renderState(){
  $('plan-lock').hidden=!grid.hidden;
  $('set-pin').disabled=!editable;
  $('cloud-create').hidden=!C.admin;
+ $('local-plan-help').hidden=!C.admin||!!a;
  $('cloud-active').hidden=!a;
  $('cloud-owner-controls').hidden=!owner;
  $('cloud-save').disabled=!editable||!a||!C.dirty||remoteChanged||saving;
@@ -135,7 +136,7 @@ function watchAccess(a){
 function closeTrip(force=false){if(saving&&!force){status('Finish saving before closing the shared trip.');return false}if(C.dirty&&!force&&!confirm('Discard unsaved shared-trip changes? Your local plan is unchanged.'))return false;opening++;if(stopGuestWatch)stopGuestWatch();stopGuestWatch=null;$('guest-list').replaceChildren();$('cloud-invite-email').value='';$('guest-role').value='viewer';if(unsub)unsub();unsub=null;const hadTrip=!!C.active;C.active=null;C.dirty=false;remoteChanged=false;baseVersion=null;if(hadTrip)B.closeShared?.();renderState();B.refresh();return true}
 function leaveForDestination(id){return !C.active||C.active.destination.id===id||closeTrip()}
 function openPanel(){ui.hidden=false;B.openPlan();ui.scrollIntoView({behavior:'smooth',block:'start'})}
-$('cloud-open').onclick=openPanel;$('cloud-dismiss').onclick=()=>{ui.hidden=true};
+
 $('cloud-close').onclick=()=>{if(closeTrip())status('Returned to your device-only plan.')};
 $('cloud-bar-open').onclick=openPanel;
 function report(e){const code=e?.code||'';const message=code.includes('unauthorized-domain')?'This website domain must be authorized in Firebase Authentication.':code.includes('operation-not-allowed')?'Google sign-in must be enabled in Firebase.':code.includes('permission-denied')?'Access denied. Check the published Firestore security rules and invitation email.':code.includes('popup-closed')?'Sign-in was cancelled.':code.includes('popup-blocked')?'Allow pop-ups for this website and try again.':e.message||'Cloud operation failed.';status(message)}
