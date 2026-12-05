@@ -115,7 +115,7 @@ function watchAccess(a){
        const row=document.createElement('p');
        row.append(document.createTextNode(entry.id+' · '+(entry.data().role==='editor'?'Can edit':'View only')+' '));
        const remove=document.createElement('button');remove.textContent='Remove';remove.onclick=()=>changeGuest(a.id,entry.id,null);
-       const toggle=document.createElement('button');const next=entry.data().role==='editor'?'viewer':'editor';toggle.textContent=next==='editor'?'Allow edits':'Make view only';
+       const toggle=document.createElement('button');const next=entry.data().role==='editor'?'viewer':'editor';toggle.textContent=next==='editor'?'Allow Edits':'Make View Only';
        toggle.onclick=()=>changeGuest(a.id,entry.id,next);
        row.append(toggle,remove);root.append(row);
      }
@@ -154,7 +154,7 @@ async function startFirebase(){
    history.replaceState(null,'',clean.pathname+clean.search+clean.hash);
    B.openPlan();
    $('email-form').closest('details').open=true;
-   $('email-submit').textContent='Finish signing in';
+   $('email-submit').textContent='Finish Signing In';
  }
  sdk.onAuthStateChanged(auth,authChanged);
 }
@@ -197,7 +197,7 @@ $('email-form').onsubmit=async event=>{
    if(incomingLink){
      const result=await sdk.signInWithEmailLink(auth,email,incomingLink);
      incomingLink=null;
-     emailSubmit.textContent='Email me a sign-in link';
+     emailSubmit.textContent='Email Me a Sign-In Link';
      emailInput.value='';
      await authChanged(result.user);
    }else{
@@ -207,7 +207,7 @@ $('email-form').onsubmit=async event=>{
    }
  }catch(e){
    if(e.code==='auth/expired-action-code'||e.code==='auth/invalid-action-code'){
-     incomingLink=null;emailSubmit.textContent='Email me a sign-in link';
+     incomingLink=null;emailSubmit.textContent='Email Me a Sign-In Link';
      status('This link could not be used. Check the address or request a fresh link.');
    }else if(e.code==='auth/quota-exceeded'||e.code==='auth/too-many-requests'){
      status('Firebase has temporarily limited sign-in emails. Try again later.');
