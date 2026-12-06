@@ -17,7 +17,7 @@ const dist=(a,b)=>{const r=Math.PI/180,dLat=(b[0]-a[0])*r,dLon=(b[1]-a[1])*r;con
 function curatedTags(p){const name=norm(p[1]),desc=norm(p[2]),c=p[0],tags=[c];if(c==='Vegetarian')tags.push('Food');if(c==='Food'&&/taco|taquer|street food|food truck|antojito/.test(name+' '+desc))tags.push('Street');if(c==='Nature'&&/wildlife|turtle|lagoon|biosphere|reserve/.test(name+' '+desc))tags.push('Wildlife');if(c==='Essentials'){if(/bank|atm|banamex/.test(name))tags.push('Bank');if(/rental/.test(name))tags.push('Rental');if(/supermarket/.test(desc))tags.push('Shopping');if(/ado|ferry|terminal/.test(name))tags.push('Transport')}if(c==='Food'&&/mercado/.test(name))tags.push('Shopping');return tags}
 const builtin=DESTINATIONS.map(d=>{const bounds=d.bbox.split(',').map(Number),center=[(bounds[1]+bounds[3])/2,(bounds[0]+bounds[2])/2];return {id:d.id,name:d.name,updated:d.updated,region:d.region,tag:d.tag,description:d.intro,color:d.color,bounds,center,country:'Mexico',countryCode:'MX',timezone:'America/Cancun',places:d.places.map(p=>{const co=PLACE_COORDS[p[1]];return {name:p[1],desc:p[2],address:p[4]||'',recommendation:p[5],tags:curatedTags(p),point:goodPoint(co)?co.slice(0,2):null,source:co?.[2]||'',website:safeUrl(p[3]),price:'unknown',hours:'',osm:false}})}});
 let localCities=read('tp-cities-v4',[]);if(!Array.isArray(localCities))localCities=[];localCities=localCities.filter(d=>d&&typeof d.id==='string'&&typeof d.name==='string'&&goodPoint(d.center)&&Array.isArray(d.bounds)&&d.bounds.length===4&&d.bounds.every(Number.isFinite)).map(d=>({...d,places:[]}));
-let destinations=[...builtin],current=destinations[0],category='All',selected=null,visible=[],map=null,layer=null,referenceLayer=null,markers=new Map(),mapMode='normal',gps=null,tab='explore';
+let destinations=[...builtin],current=destinations[0],categories=new Set(),selected=null,visible=[],map=null,layer=null,referenceLayer=null,markers=new Map(),mapMode='normal',gps=null,tab='explore';
 let favourites=read('btm-favourites',[]);if(!Array.isArray(favourites))favourites=[];
 let visited=read('tp-visited-v4',[]);if(!Array.isArray(visited))visited=[];
 let plans=read('tp-plans-v4',{});if(!plans||typeof plans!=='object'||Array.isArray(plans))plans={};
@@ -75,14 +75,41 @@ function destRender(){
  }
 }
 
-function switchDest(d, sharedView=false){if(d.id!==current.id&&window.tripCloud&&!window.tripCloud.leaveForDestination(d.id))return;$('plan-date').value='';$('plan-time').value='';current=d;if(!sharedView&&isAdmin())write('tp-current-v4',d.id);gps=null;category='All';selected=null;$('search').value='';$('distance').value='all';$('price').value='all';$('refresh-status').textContent='';$('near').setAttribute('aria-pressed','false');$('near').textContent='◎ Near Me';$('weather-data').replaceChildren(node('p','Select Update forecast for this destination.','muted'));$('weather-status').textContent='';$('rate-status').textContent='';$('rate').value='';$('to-currency').value=countryCurrencies[d.countryCode]||'USD';updateMoney();render(!sharedView);loadCatalogue();renderPlan();renderResources();clock();if(!sharedView&&tab==='explore'&&map)showAll(true)}
+function switchDest(d, sharedView=false){if(d.id!==current.id&&window.tripCloud&&!window.tripCloud.leaveForDestination(d.id))return;$('plan-date').value='';$('plan-time').value='';current=d;if(!sharedView&&isAdmin())write('tp-current-v4',d.id);gps=null;categories.clear();selected=null;$('search').value='';$('distance').value='all';$('price').value='all';$('refresh-status').textContent='';$('near').setAttribute('aria-pressed','false');$('near').textContent='◎ Near Me';$('weather-data').replaceChildren(node('p','Select Update forecast for this destination.','muted'));$('weather-status').textContent='';$('rate-status').textContent='';$('rate').value='';$('to-currency').value=countryCurrencies[d.countryCode]||'USD';updateMoney();render(!sharedView);loadCatalogue();renderPlan();renderResources();clock();if(!sharedView&&tab==='explore'&&map)showAll(true)}
 function render(fitMap=true){destRender();$('region').textContent=current.region;$('dest-name').textContent=current.name;$('intro').textContent=current.description||'Discover local places, save favourites and plan your day.';renderFilters();renderPlaces(fitMap)}
-function renderFilters(){const e=$('filters');e.replaceChildren();for(const [c,theme] of Object.entries(CATS)){const b=button(theme[0],()=>{category=c;selected=null;renderFilters();renderPlaces(true)},'filter'+(category===c?' active':'')+(['Vegetarian','GlutenFree'].includes(c)?' veg':''));b.setAttribute('aria-pressed',String(c===category));e.append(b)}}
-function matching(p){return category==='All'||category==='Saved'&&isSaved(p)||category==='Visited'&&isVisited(p)||p.tags.includes(category)}
-function renderPlaces(fit=false){updateDiscoveryControls();const q=norm($('search').value),radius=$('distance').value,price=$('price').value,o=origin();visible=(category==='Saved'?placesForCurrent():cataloguePlaces()).filter(p=>matching(p)&&(!q||norm(p.name+' '+p.desc+' '+(p.address||'')).includes(q))&&(price==='all'||(p.price||'unknown')===price)&&(radius==='all'||(o&&goodPoint(p.point)&&dist(o,p.point)<=Number(radius))));if(o&&$('sort').value==='distance')visible.sort((a,b)=>(goodPoint(a.point)?dist(o,a.point):Infinity)-(goodPoint(b.point)?dist(o,b.point):Infinity));else if($('sort').value==='name')visible.sort((a,b)=>a.name.localeCompare(b.name));if(selected&&!visible.includes(selected))selected=null;selection();$('count').textContent=visible.length+' places · '+cataloguePlaces().length+' in this guide';$('origin-status').textContent=gps?'Distances from current GPS position (straight-line).':goodPoint(plan().pin)?'Distances from your private accommodation pin (straight-line).':'Enter accommodation coordinates in My Plan or use Near Me to calculate distances.';drawCards();if(fit)showAll(true);else{drawPins();if(mapMode==='normal')$('map-status').textContent=mappedCount()+' mapped places · Select a pin or listing.'}}
+function renderFilters(){
+ const filters=$('filters');
+ filters.replaceChildren();
+ for(const [tag,theme] of Object.entries(CATS)){
+  const chip=button(theme[0],()=>{
+   if(tag==='All')categories.clear();
+   else if(categories.has(tag))categories.delete(tag);
+   else categories.add(tag);
+   selected=null;
+   syncCategoryFilters();
+   renderPlaces(true);
+  },'filter'+(['Vegetarian','GlutenFree'].includes(tag)?' veg':''));
+  chip.dataset.category=tag;
+  filters.append(chip);
+ }
+ syncCategoryFilters();
+}
+function syncCategoryFilters(){
+ for(const chip of $('filters').querySelectorAll('button')){
+  const tag=chip.dataset.category;
+  const chosen=tag==='All'?!categories.size:categories.has(tag);
+  chip.classList.toggle('active',chosen);
+  chip.setAttribute('aria-pressed',String(chosen));
+ }
+}
+function matching(place){
+ return !categories.size||[...categories].some(tag=>tag==='Saved'?isSaved(place):
+  tag==='Visited'?isVisited(place):place.tags.includes(tag));
+}
+function renderPlaces(fit=false){updateDiscoveryControls();const q=norm($('search').value),radius=$('distance').value,price=$('price').value,o=origin();visible=(categories.has('Saved')?placesForCurrent():cataloguePlaces()).filter(p=>matching(p)&&(!q||norm(p.name+' '+p.desc+' '+(p.address||'')).includes(q))&&(price==='all'||(p.price||'unknown')===price)&&(radius==='all'||(o&&goodPoint(p.point)&&dist(o,p.point)<=Number(radius))));if(o&&$('sort').value==='distance')visible.sort((a,b)=>(goodPoint(a.point)?dist(o,a.point):Infinity)-(goodPoint(b.point)?dist(o,b.point):Infinity));else if($('sort').value==='name')visible.sort((a,b)=>a.name.localeCompare(b.name));if(selected&&!visible.includes(selected))selected=null;selection();$('count').textContent=visible.length+' places · '+cataloguePlaces().length+' in this guide';$('origin-status').textContent=gps?'Distances from current GPS position (straight-line).':goodPoint(plan().pin)?'Distances from your private accommodation pin (straight-line).':'Enter accommodation coordinates in My Plan or use Near Me to calculate distances.';drawCards();if(fit)showAll(true);else{drawPins();if(mapMode==='normal')$('map-status').textContent=mappedCount()+' mapped places · Select a pin or listing.'}}
 function shareText(title,text){if(navigator.share){navigator.share({title,text}).catch(e=>{if(e.name!=='AbortError')copyText(text)});}else copyText(text)}
 async function copyText(text){try{await navigator.clipboard.writeText(text);$('share-status').textContent='Copied to clipboard.'}catch{window.prompt('Copy this text:',text)}}
-function drawCards(){const root=$('places');root.replaceChildren();if(!visible.length){root.append(node('p','No matching places in this guide. Try a different category or a wider distance filter.','notice'));return}for(const p of visible){const t=CATS[p.tags.find(x=>!['Food','Nature','Nightlife','Essentials'].includes(x))||p.tags[0]]||CATS.Essentials,card=node('article','','place'+(p===selected?' chosen':'')+(isVisited(p)?' visited':'')),icon=node('div',t[1],'symbol');icon.style.setProperty('--tone',t[2]);icon.style.setProperty('--soft',t[3]);icon.setAttribute('aria-hidden','true');const info=node('div');info.append(node('p',p.tags.filter(x=>CATS[x]).map(x=>CATS[x][0]).slice(0,3).join(' · ')+(p.osm?' · Map discovery':''),'category'),node('h3',p.name),node('p',p.desc));if(p.address)info.append(node('p',p.address,'muted'));const meta=node('div','','meta');const dd=formatDistance(p);if(dd)meta.append(node('span',dd));meta.append(node('span',p.hours?'Hours: '+p.hours:'Hours not listed'),node('span',p.price&&p.price!=='unknown'?'Price: '+p.price:'Price not listed'));if(isVisited(p))meta.append(node('span','Visited'));info.append(meta);const actions=node('div','','actions'),s=button(isSaved(p)?'★ Saved':'☆ Save',()=>{const cloud=activeCloud();if(cloud){const list=cloud.plan.savedPlaces;cloud.plan.savedPlaces=isSaved(p)?list.filter(x=>norm(x.name)!==norm(p.name)):[...list,window.tripCloud.cleanPlace(p)];savePlan();}else{const k=idFor(current,p);favourites=isSaved(p)?favourites.filter(x=>x!==k):[...favourites,k];write('btm-favourites',favourites);}renderPlaces(category==='Saved')});s.disabled=!canEdit();s.setAttribute('aria-pressed',String(isSaved(p)));const v=button(isVisited(p)?'✓ Visited':'Mark Visited',()=>{const k=idFor(current,p);visited=isVisited(p)?visited.filter(x=>x!==k):[...visited,k];write('tp-visited-v4',visited);renderPlaces(category==='Visited')});v.disabled=!isAdmin();v.setAttribute('aria-pressed',String(isVisited(p)));const add=button('+ Plan',()=>addToPlan(p));add.disabled=!canEdit();actions.append(button('⌖ Map',()=>selectPlace(p,true)),s,v,add,button('Share',()=>shareText(p.name,p.name+'\n'+p.desc+'\n'+google(p))),anchor('Directions ↗',directions(p)));if(safeUrl(p.website))actions.append(anchor('Website ↗',p.website));if(safeUrl(p.recommendation?.[1]))actions.append(anchor('Recommended by '+p.recommendation[0]+' ↗',p.recommendation[1]));info.append(actions);card.append(icon,info);root.append(card)}}
+function drawCards(){const root=$('places');root.replaceChildren();if(!visible.length){root.append(node('p','No matching places in this guide. Try a different category or a wider distance filter.','notice'));return}for(const p of visible){const t=CATS[p.tags.find(x=>!['Food','Nature','Nightlife','Essentials'].includes(x))||p.tags[0]]||CATS.Essentials,card=node('article','','place'+(p===selected?' chosen':'')+(isVisited(p)?' visited':'')),icon=node('div',t[1],'symbol');icon.style.setProperty('--tone',t[2]);icon.style.setProperty('--soft',t[3]);icon.setAttribute('aria-hidden','true');const info=node('div');info.append(node('p',p.tags.filter(x=>CATS[x]).map(x=>CATS[x][0]).slice(0,3).join(' · ')+(p.osm?' · Map discovery':''),'category'),node('h3',p.name),node('p',p.desc));if(p.address)info.append(node('p',p.address,'muted'));const meta=node('div','','meta');const dd=formatDistance(p);if(dd)meta.append(node('span',dd));meta.append(node('span',p.hours?'Hours: '+p.hours:'Hours not listed'),node('span',p.price&&p.price!=='unknown'?'Price: '+p.price:'Price not listed'));if(isVisited(p))meta.append(node('span','Visited'));info.append(meta);const actions=node('div','','actions'),s=button(isSaved(p)?'★ Saved':'☆ Save',()=>{const cloud=activeCloud();if(cloud){const list=cloud.plan.savedPlaces;cloud.plan.savedPlaces=isSaved(p)?list.filter(x=>norm(x.name)!==norm(p.name)):[...list,window.tripCloud.cleanPlace(p)];savePlan();}else{const k=idFor(current,p);favourites=isSaved(p)?favourites.filter(x=>x!==k):[...favourites,k];write('btm-favourites',favourites);}renderPlaces(categories.has('Saved'))});s.disabled=!canEdit();s.setAttribute('aria-pressed',String(isSaved(p)));const v=button(isVisited(p)?'✓ Visited':'Mark Visited',()=>{const k=idFor(current,p);visited=isVisited(p)?visited.filter(x=>x!==k):[...visited,k];write('tp-visited-v4',visited);renderPlaces(categories.has('Visited'))});v.disabled=!isAdmin();v.setAttribute('aria-pressed',String(isVisited(p)));const add=button('+ Plan',()=>addToPlan(p));add.disabled=!canEdit();actions.append(button('⌖ Map',()=>selectPlace(p,true)),s,v,add,button('Share',()=>shareText(p.name,p.name+'\n'+p.desc+'\n'+google(p))),anchor('Directions ↗',directions(p)));if(safeUrl(p.website))actions.append(anchor('Website ↗',p.website));if(safeUrl(p.recommendation?.[1]))actions.append(anchor('Recommended by '+p.recommendation[0]+' ↗',p.recommendation[1]));info.append(actions);card.append(icon,info);root.append(card)}}
 function initMap(){if(!window.L){$('map-status').textContent='Map library unavailable. Lists and saved planning data still work.';return}map=L.map('map',{scrollWheelZoom:false});L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);layer=L.layerGroup().addTo(map);referenceLayer=L.layerGroup().addTo(map);map.on('zoomend',()=>{if(!window.tripGoogleMap?.active())drawPins()})}
 function leafletView(){if(window.tripGoogleMap?.active())return;$('map').hidden=false;mapMode='normal';if(map)map.invalidateSize()}
 function pinIcon(symbol,color,cls=''){const e=node('div',symbol,'pin '+cls);e.style.setProperty('--tone',color);return L.divIcon({html:e,className:'custom-pin',iconSize:[30,30],iconAnchor:[15,15],popupAnchor:[0,-15]})}
@@ -246,14 +273,20 @@ function catalogueStatus(text){
 async function importCatalogue(){
  if(!isAdmin()||!canImportCatalogue()||$('catalogue-import').disabled)return;
  const destination=current, button=$('catalogue-import');
+ const scope=[...categories].filter(tag=>tag!=='Saved'&&tag!=='Visited');
+ if(categories.size&&!scope.length){
+  catalogueStatus('Choose a place category or All Places to import. Saved and Visited only filter your guide.');
+  return;
+ }
+ const scopeLabel=scope.length?scope.map(tag=>CATS[tag][0]).join(', '):'all categories';
  button.disabled=true;
  button.textContent='Checking Sources…';
- catalogueStatus('Checking travel recommendations and map records for '+destination.name+'…');
+ catalogueStatus('Checking '+scopeLabel+' in '+destination.name+'…');
  try{
-  const report=await window.tripCloud.mapsRequest({action:'importCatalogue',destinationId:destination.id});
+  const report=await window.tripCloud.mapsRequest({action:'importCatalogue',destinationId:destination.id,categories:scope});
   const counts=Object.entries(report.categories).map(([tag,count])=>count+' '+(CATS[tag]?.[0]||tag));
   const outcome=report.imported?report.imported+' imported ('+counts.join(', ')+')':'No new verified places to import';
-  const summary=destination.name+' · '+outcome+
+  const summary=destination.name+' · '+scopeLabel+' · '+outcome+
    ' · '+report.duplicates+' duplicates · '+report.skipped+' unverified matches skipped.'+(report.lookupFailures?' Some map lookups were unavailable.':'');
   catalogueStatus(summary);
   if(report.imported){
