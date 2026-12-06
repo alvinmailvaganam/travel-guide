@@ -77,7 +77,9 @@ function drawPins(){
  }
  if(!map)return;
  layer.clearLayers();markers.clear();
- const zoom=map.getZoom(), cells=new Map();
+ const zoom=map.getZoom();
+ if(!Number.isFinite(zoom))return;
+ const cells=new Map();
  for(const place of visible){
   if(!goodPoint(place.point))continue;
   const px=map.project(place.point,zoom);
@@ -220,7 +222,7 @@ async function importCatalogue(){
   const report=await window.tripCloud.mapsRequest({action:'importCatalogue',destinationId:destination.id});
   const counts=Object.entries(report.categories).map(([tag,count])=>count+' '+(CATS[tag]?.[0]||tag));
   const summary=destination.name+' · '+report.imported+' imported'+(counts.length?' ('+counts.join(', ')+')':'')+
-   ' · '+report.duplicates+' duplicates · '+report.skipped+' uncertain matches skipped.';
+   ' · '+report.duplicates+' duplicates · '+report.skipped+' unverified matches skipped.'+(report.lookupFailures?' Some map lookups were unavailable.':'');
   catalogueStatus(summary);
   if(report.imported){
    if(current.id!==destination.id)catalogueLoads.delete(destination.id);
