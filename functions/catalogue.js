@@ -174,7 +174,6 @@ function category(tags) {
 
 function matchingPlaces(wiki, osm, destination, existing) {
   const used = new Set([...destination.seed, ...existing].map(normalize));
-  const knownPins = new Set(existing.map(normalize));
   const added = [];
   const categories = {};
   let duplicate = 0, skipped = 0;
@@ -196,7 +195,7 @@ function matchingPlaces(wiki, osm, destination, existing) {
     const key = normalize(name);
     if (!name || key.length < 5 || !Object.hasOwn(suggestions, item.section) || seen.has(key)) continue;
     seen.add(key);
-    if (used.has(key) || knownPins.has(key)) { duplicate++; continue; }
+    if (used.has(key)) { duplicate++; continue; }
     const wikiLat = item.lat && Number(item.lat);
     const wikiLng = item.long && Number(item.long);
     if (!Number.isFinite(wikiLat) || !Number.isFinite(wikiLng)) { skipped++; continue; }
@@ -228,10 +227,10 @@ function matchingPlaces(wiki, osm, destination, existing) {
   return { added, categories, duplicate, skipped };
 }
 
-async function readSource(url) {
+async function readSource(url, timeout = 14000) {
   const response = await fetch(url, {
     headers: { 'User-Agent': agent },
-    signal: AbortSignal.timeout(14000)
+    signal: AbortSignal.timeout(timeout)
   });
   if (!response.ok) throw new Error('Source returned HTTP ' + response.status);
   return response.json();
@@ -243,14 +242,45 @@ async function fetchListings(destination) {
   });
   const wiki = await readSource(site + '/w/api.php?' + params);
   if (typeof wiki.parse?.wikitext !== 'string') throw new Error('Travel guide could not be read');
+  const records = listings(wiki.parse.wikitext);
   const [west, south, east, north] = destination.bounds;
-  const scope = '(' + [south, west, north, east].join(',') + ')';
-  const data = '[out:json][timeout:10];(' +
-    ['amenity', 'tourism', 'shop', 'historic', 'natural', 'leisure', 'water'].map(tag =>
-      'nwr["name"]["' + tag + '"]' + scope + ';').join('') + ');out center;';
-  const osm = await readSource('https://overpass.private.coffee/api/interpreter?' + new URLSearchParams({ data }));
-  if (!Array.isArray(osm.elements) || osm.remark) throw new Error('Incomplete map source');
-  return { wiki: listings(wiki.parse.wikitext), osm: osm.elements };
+  const known = new Set(destination.seed.map(normalize));
+  const lookups = new Map();
+  for (const item of records) {
+    const name = plain(item.name, 120);
+    const key = normalize(name);
+    const lat = item.lat && Number(item.lat), lon = item.long && Number(item.long);
+    if (!name || known.has(key) || !Object.hasOwn(suggestions, item.section) ||
+        !Number.isFinite(lat) || !Number.isFinite(lon) ||
+        lat < south || lat > north || lon < west || lon > east) continue;
+    lookups.set(key, { name, lat, lon });
+  }
+  const candidates = [...lookups.values()].slice(0, 18);
+  const elements = new Map();
+  for (let i = 0; i < candidates.length; i += 3) {
+    const responses = await Promise.all(candidates.slice(i, i + 3).map(async ({ name, lat, lon }) => {
+      const params = new URLSearchParams({ q: name, lat, lon, bbox: destination.bounds.join(','), limit: '6' });
+      return readSource('https://photon.komoot.io/api/?' + params, 4500);
+    }));
+    for (const result of responses) {
+      if (!Array.isArray(result.features)) throw new Error('Incomplete map source');
+      for (const feature of result.features) {
+        const detail = feature.properties ?? {};
+        const type = { N: 'node', W: 'way', R: 'relation' }[detail.osm_type];
+        const [lon, lat] = feature.geometry?.coordinates ?? [];
+        if (!type || !Number.isSafeInteger(detail.osm_id) || !detail.osm_key ||
+            normalize(detail.name).length < 5 || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        elements.set(type + '/' + detail.osm_id, {
+          type, id: detail.osm_id, lat, lon,
+          tags: {
+            name: detail.name, [detail.osm_key]: detail.osm_value,
+            'addr:street': detail.street, 'addr:housenumber': detail.housenumber
+          }
+        });
+      }
+    }
+  }
+  return { wiki: records, osm: [...elements.values()] };
 }
 
 module.exports = { destinations, fetchListings, listings, matchingPlaces };
