@@ -1,6 +1,7 @@
 const $ = id => document.getElementById(id);
 const toggle = $('google-map-toggle');
 const surface = $('trip-google-map');
+const layerPicker = $('map-layer');
 const status = $('trip-google-status');
 const bridge = window.tripPlannerBridge;
 let map, frame, info, access = '', revision = 0, open = false;
@@ -18,6 +19,8 @@ function clearPins() {
 function setOpen(value) {
   open = value;
   surface.hidden = !value;
+  layerPicker.hidden = !value;
+  if (value) layerPicker.value = map.getMapTypeId() || 'roadmap';
   $('map').hidden = value;
   $('legend').hidden = value;
   $('map-status').hidden = value;
@@ -48,7 +51,7 @@ function createMapFrame(key, center, expected) {
   frame.title = 'Interactive Google Map';
   frame.referrerPolicy = 'strict-origin';
   frame.style.cssText = 'display:block;width:100%;height:100%;border:0';
-  frame.src = './google-map-frame.html?v=3';
+  frame.src = './google-map-frame.html?v=4';
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       frame.remove();
@@ -138,6 +141,7 @@ function fit() {
     map.fitBounds(bounds, 40);
   }
 }
+layerPicker.onchange = () => { if (open) map.setMapTypeId(layerPicker.value); };
 toggle.onclick = async () => {
   if (open) {
     info?.close();
