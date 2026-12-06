@@ -61,7 +61,7 @@ async function importCatalogue(request) {
     if (existing.length + report.added.length > 250) {
       throw new HttpsError('resource-exhausted', 'This destination has reached the 250 imported-place limit.');
     }
-    if (report.added.length) tx.set(published, { places: [...existing, ...report.added] });
+    if (report.added.length) tx.set(published, { places: [...existing, ...report.added], updatedAt: new Date() });
     return { imported: report.added.length, categories: report.categories, duplicates: report.duplicate, skipped: report.skipped, lookupFailures: external.lookupFailures };
   });
 }
