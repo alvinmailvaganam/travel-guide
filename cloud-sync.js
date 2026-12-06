@@ -147,7 +147,9 @@ async function startFirebase(){
  sdk={...appLib,...authLib,...dbLib,...functionsLib};const app=sdk.initializeApp(firebaseConfig);auth=sdk.getAuth(app);db=sdk.getFirestore(app);
  C.readCatalogue=async id=>{
    const snapshot=await sdk.getDoc(sdk.doc(db,'publishedCatalogues',id));
-   return snapshot.data()?.places||[];
+   const data=snapshot.data();
+   const updatedAt=data?.updatedAt?.toMillis?.()??null;
+   return {places:data?.places||[],updatedAt:Number.isFinite(updatedAt)?updatedAt:null};
  };
  C.mapsRequest=async data=>{
    const reply=await sdk.httpsCallable(sdk.getFunctions(app,'northamerica-northeast1'),'tripMaps')(data);
@@ -164,7 +166,7 @@ async function startFirebase(){
    $('email-submit').textContent='Finish Signing In';
  }
  sdk.onAuthStateChanged(auth,authChanged);
- B.loadCatalogue();
+ B.loadCatalogueDates();
 }
 async function openTrip(id){if(!user||!closeTrip())return;const token=++opening,uid=user.uid;try{const ref=sdk.doc(db,'trips',id),snap=await sdk.getDocFromServer(ref);if(token!==opening||user?.uid!==uid)return;if(!snap.exists())throw Error('Trip not found.');const d=snap.data();
  const role=C.admin?'owner':(await sdk.getDocFromServer(guestRef(id,user.email.toLowerCase()))).data()?.role;
