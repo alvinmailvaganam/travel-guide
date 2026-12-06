@@ -34,7 +34,8 @@ window.startTripMap = async (key, center, onAuthFailure) => {
     zoomControlOptions: { position: maps.ControlPosition.RIGHT_BOTTOM },
     mapTypeControlOptions: { mapTypeIds: ['roadmap', 'satellite', 'terrain'] }
   });
-  return { map, info: new InfoWindow(), loadMarkers: () => maps.importLibrary('marker') };
+  const { Marker } = await maps.importLibrary('marker');
+  return { map, info: new InfoWindow(), Marker };
 };
 </script>
 </html>
