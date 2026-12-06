@@ -5,7 +5,7 @@ const { getFirestore } = require('firebase-admin/firestore');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { defineSecret } = require('firebase-functions/params');
 const { monthlyKey, nextUsage, isAdministrator } = require('./quota');
-const { destinations, fetchListings, matchingPlaces } = require('./catalogue');
+const { destinations, fetchListings, importCategories, matchingPlaces } = require('./catalogue');
 
 initializeApp();
 const db = getFirestore();
@@ -28,7 +28,11 @@ async function requireAccess(auth, tripId, tx) {
 }
 
 async function importCatalogue(request) {
-  const { destinationId } = request.data ?? {};
+  const { destinationId, categories = [] } = request.data ?? {};
+  if (!Array.isArray(categories) || categories.length > importCategories.size ||
+      categories.some(tag => !importCategories.has(tag))) {
+    throw new HttpsError('invalid-argument', 'Choose valid place categories.');
+  }
   const destination = destinations.get(destinationId);
   if (!destination) throw new HttpsError('invalid-argument', 'Choose a destination with import sources.');
   const token = request.auth?.token;
@@ -49,7 +53,7 @@ async function importCatalogue(request) {
 
   let external;
   try {
-    external = await fetchListings(destination);
+    external = await fetchListings(destination, categories);
   } catch (error) {
     console.warn('Catalogue sources unavailable', { destinationId, message: error.message });
     throw new HttpsError('unavailable', 'A catalogue source is unavailable. Try again later.');
@@ -57,7 +61,7 @@ async function importCatalogue(request) {
   return db.runTransaction(async tx => {
     const snapshot = await tx.get(published);
     const existing = snapshot.data()?.places ?? [];
-    const report = matchingPlaces(external.wiki, external.osm, destination, existing.map(place => place.name));
+    const report = matchingPlaces(external.wiki, external.osm, destination, existing.map(place => place.name), categories);
     if (existing.length + report.added.length > 250) {
       throw new HttpsError('resource-exhausted', 'This destination has reached the 250 imported-place limit.');
     }
