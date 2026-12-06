@@ -200,11 +200,13 @@ async function importCatalogue(){
  if(!isAdmin()||!canImportCatalogue()||$('catalogue-import').disabled)return;
  const destination=current, button=$('catalogue-import');
  button.disabled=true;
+ button.textContent='Checking Sources…';
  catalogueStatus('Checking travel recommendations and map records for '+destination.name+'…');
  try{
   const report=await window.tripCloud.mapsRequest({action:'importCatalogue',destinationId:destination.id});
   const counts=Object.entries(report.categories).map(([tag,count])=>count+' '+(CATS[tag]?.[0]||tag));
-  const summary=destination.name+' · '+report.imported+' imported'+(counts.length?' ('+counts.join(', ')+')':'')+
+  const outcome=report.imported?report.imported+' imported ('+counts.join(', ')+')':'No new verified places to import';
+  const summary=destination.name+' · '+outcome+
    ' · '+report.duplicates+' duplicates · '+report.skipped+' unverified matches skipped.'+(report.lookupFailures?' Some map lookups were unavailable.':'');
   catalogueStatus(summary);
   if(report.imported){
@@ -213,8 +215,9 @@ async function importCatalogue(){
   }
  }catch(error){
   catalogueStatus(error.code==='functions/resource-exhausted'||error.code==='functions/unavailable'?
-   error.message:'The import could not finish. Try again later.');
+   error.message.replace(/\s*\[\d{3}\]$/,''):'The import could not finish. Try again later.');
  }finally{
+  button.textContent='Scrape to Database';
   button.disabled=false;
  }
 }
