@@ -226,17 +226,129 @@ function renderPlan(){const p=plan();$('trip-start').value=p.start||'';$('trip-e
 function drawPlanItems(){const root=$('plan-items'),items=plan().items;root.replaceChildren();if(!items.length){root.append(node('p','No activities yet. Use + Plan on a listing or add a saved place.','muted'));return}for(const item of [...items].sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||(a.time||'99').localeCompare(b.time||'99'))){const el=node('article','','plan-item'),row=node('div','','row between'),heading=node('strong',item.name);row.append(heading,button('Remove',()=>{plan().items=plan().items.filter(i=>i.id!==item.id);savePlan();drawPlanItems()}));const date=node('input');date.type='date';date.value=item.date||'';date.setAttribute('aria-label','Activity date');date.onchange=()=>{item.date=date.value;savePlan();drawPlanItems()};const time=node('input');time.type='time';time.value=item.time||'';time.setAttribute('aria-label','Activity time');time.onchange=()=>{item.time=time.value;savePlan();drawPlanItems()};const controls=node('div','','row');controls.append(date,time);el.append(row,controls);if(item.desc)el.append(node('p',item.desc));if(item.url&&safeUrl(item.url))el.append(anchor('Directions ↗',item.url));root.append(el)}}
 function addToPlan(p){if(!canEdit())return;const pp=plan();pp.items.push({id:Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8),name:p.name,desc:p.desc,date:$('plan-date').value||pp.start||'',time:$('plan-time').value||'',url:directions(p)});savePlan();renderPlan();setTab('plan');$('plan-status').textContent=p.name+' added. Adjust its date and time below.'}
 function itineraryText(){const p=plan(),include=$('share-private').checked;let lines=[current.name+' · Trip Planner'];if(include){if(p.start||p.end)lines.push((p.start||'')+' – '+(p.end||''));if(p.hotel)lines.push('Accommodation: '+p.hotel);if(p.notes)lines.push(p.notes)}for(const i of [...p.items].sort((a,b)=>(a.date||'').localeCompare(b.date||'')||(a.time||'').localeCompare(b.time||''))){lines.push((include?[i.date,i.time].filter(Boolean).join(' ')+' ':'')+i.name+(i.url?'\n'+i.url:''))}return lines.join('\n\n')}
-function setTab(t){tab=t;for(const name of ['explore','plan','tools']){$(name+'-view').hidden=name!==t;const b=$('tab-'+name);b.classList.toggle('active',name===t);b.setAttribute('aria-selected',String(name===t))}if(t==='explore'){if(map){map.invalidateSize();drawPins()}}if(t==='plan')renderPlan();if(t==='tools'){renderResources();clock()}}
+function setTab(t){if(t!=='tools')stopPhrase();tab=t;for(const name of ['explore','plan','tools']){$(name+'-view').hidden=name!==t;const b=$('tab-'+name);b.classList.toggle('active',name===t);b.setAttribute('aria-selected',String(name===t))}if(t==='explore'){if(map){map.invalidateSize();drawPins()}}if(t==='plan')renderPlan();if(t==='tools'){renderResources();clock()}}
 function clock(){const f=(tz)=>{try{return new Intl.DateTimeFormat('en-CA',{timeZone:tz,hour:'2-digit',minute:'2-digit',hour12:false,timeZoneName:'short'}).format(new Date())}catch{return 'Unknown'}};$('clock').textContent=current.name+': '+(current.timezone?f(current.timezone):'time zone unavailable')+' · Toronto: '+f('America/Toronto')}
 function weatherLabel(code){if(code===0)return 'Clear';if(code<=3)return 'Partly cloudy';if(code<=48)return 'Fog';if(code<=57)return 'Drizzle';if(code<=67)return 'Rain';if(code<=77)return 'Snow';if(code<=82)return 'Showers';if(code<=86)return 'Snow showers';return 'Thunderstorms'}
 async function weather(){const d=current;$('weather-status').textContent='Loading forecast…';$('weather-refresh').disabled=true;try{const [lat,lon]=d.center;const f=await jsonFetch('https://api.open-meteo.com/v1/forecast?latitude='+lat+'&longitude='+lon+'&current=temperature_2m,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=7',{},20000);if(!f.current||!f.daily)throw Error('Unavailable');if(d!==current)return;d.timezone=f.timezone||d.timezone;clock();const root=$('weather-data');root.replaceChildren(node('div',Math.round(f.current.temperature_2m)+'°C · '+weatherLabel(f.current.weather_code),'big'),node('p','Wind '+Math.round(f.current.wind_speed_10m)+' km/h · '+d.name,'muted'));const days=node('div','','days');f.daily.time.forEach((day,i)=>{const c=node('div','','day');c.append(node('div',new Date(day+'T12:00:00').toLocaleDateString('en-CA',{weekday:'short'})),node('strong',Math.round(f.daily.temperature_2m_max[i])+'°'),node('div',Math.round(f.daily.temperature_2m_min[i])+'°'),node('div',weatherLabel(f.daily.weather_code[i])),node('div',f.daily.precipitation_probability_max[i]==null?'Rain —':f.daily.precipitation_probability_max[i]+'% rain'));days.append(c)});root.append(days);$('weather-status').textContent='Forecast: Open-Meteo. Not an official weather warning service.'}catch{$('weather-status').textContent='Forecast unavailable. Internet access is required.'}finally{$('weather-refresh').disabled=false}}
 function updateMoney(){const a=Number($('amount').value),r=Number($('rate').value),to=$('to-currency').value;$('money-answer').textContent=$('amount').value!==''&&a>=0&&r>0&&Number.isFinite(a*r)?new Intl.NumberFormat('en-CA',{style:'currency',currency:to,currencyDisplay:'code'}).format(a*r):'Enter a rate or fetch latest.'}
 async function fetchRate(){const from=$('from-currency').value,to=$('to-currency').value;$('rate-status').textContent='Loading exchange rate…';$('rate-refresh').disabled=true;try{if(from===to){$('rate').value=1;$('rate-status').textContent='Same currency.';updateMoney();return}const d=await jsonFetch('https://api.frankfurter.dev/v1/latest?base='+from+'&symbols='+to,{},15000);if(!(d.rates?.[to]>0))throw Error('No rate');if(from!==$('from-currency').value||to!==$('to-currency').value)return;$('rate').value=d.rates[to];$('rate-status').textContent='Reference rate dated '+d.date+' · Frankfurter. Not a live bank/ATM quote.';updateMoney()}catch{$('rate-status').textContent='Rate unavailable. Enter a manual rate from your bank.'}finally{$('rate-refresh').disabled=false}}
 function tip(){const b=Number($('bill').value),t=Number($('tip-percent').value),n=Math.max(1,Math.floor(Number($('split').value)||1));if(!Number.isFinite(b*t)||b<0||t<0){$('tip-answer').textContent='Enter valid amounts.';return}$('tip-answer').textContent='Tip '+(b*t/100).toFixed(2)+' · Total '+(b*(1+t/100)).toFixed(2)+' · Each '+(b*(1+t/100)/n).toFixed(2)}
-const phrases={MX:[['Hello','Hola'],['Thank you','Gracias'],['How much?','¿Cuánto cuesta?'],['Where is the ATM?','¿Dónde está el cajero automático?'],['I need vegetarian food','Necesito comida vegetariana.'],['I have celiac disease. No wheat or cross-contact.','Tengo enfermedad celíaca. Sin trigo ni contaminación cruzada.'],['Please call an ambulance','Por favor, llame a una ambulancia.']],FR:[['Hello','Bonjour'],['Thank you','Merci'],['How much?','Combien ça coûte ?'],['Where is the ATM?','Où est le distributeur ?'],['I need gluten-free food','J’ai besoin de nourriture sans gluten.'],['Please call an ambulance','Appelez une ambulance, s’il vous plaît.']]};
-const emergencies={MX:'911',CA:'911',US:'911',GB:'999 or 112',AU:'000',NZ:'111',JP:'110 police · 119 fire/ambulance',TH:'191 police · 1669 medical',CH:'112'};
-const eu=new Set(['AT','BE','HR','CY','CZ','DK','EE','FI','FR','DE','GR','HU','IE','IT','LV','LT','LU','MT','NL','PL','PT','RO','SK','SI','ES','SE']);
-function renderResources(){const code=current.countryCode,em=emergencies[code]||(eu.has(code)?'112':'Check official local emergency numbers');$('emergency').textContent=em;const links=$('local-links');links.replaceChildren(anchor('Canadian Travel Advisories ↗','https://travel.gc.ca/travelling/advisories'),node('span',' · '),anchor('Canadian Embassies and Consulates ↗','https://travel.gc.ca/assistance/embassies-consulates'));const trans=$('transport-links');trans.replaceChildren(anchor('Local Taxis ↗','https://www.google.com/maps/search/?api=1&query='+encodeURIComponent('Taxi '+current.name+' '+current.country)),node('span',' · '),anchor('Public Transport ↗','https://www.google.com/maps/search/?api=1&query='+encodeURIComponent('Bus station '+current.name+' '+current.country)),node('span',' · '),anchor('Check Uber Availability ↗','https://www.uber.com/global/en/cities/'));const list=$('phrases');list.replaceChildren();const set=phrases[code]||(['ES','AR','CO','CL','PE','CR'].includes(code)?phrases.MX:[]);if(!set.length)list.append(node('p','Use the translator below for the local language.','muted'));for(const pair of set){const e=node('div','','phrase');e.append(node('strong',pair[0]),node('div',pair[1]));list.append(e)}}
+const phraseGroups={
+  "Everyday":[
+    ["Hello.","Hola.","Bonjour."],
+    ["Please.","Por favor.","S’il vous plaît."],
+    ["Thank you.","Gracias.","Merci."],
+    ["Excuse me.","Disculpe.","Excusez-moi."],
+    ["Do you speak English?","¿Habla inglés?","Parlez-vous anglais ?"],
+    ["Could you speak more slowly, please?","¿Podría hablar más despacio, por favor?","Pourriez-vous parler plus lentement, s’il vous plaît ?"],
+    ["I don’t understand.","No entiendo.","Je ne comprends pas."],
+    ["Where are the restrooms?","¿Dónde están los baños?","Où sont les toilettes ?"]
+  ],
+  "Food & Dietary Needs":[
+    ["A table for one, please.","Una mesa para una persona, por favor.","Une table pour une personne, s’il vous plaît."],
+    ["May I see the menu, please?","¿Me trae el menú, por favor?","Puis-je voir le menu, s’il vous plaît ?"],
+    ["Do you have vegetarian dishes?","¿Tiene platos vegetarianos?","Avez-vous des plats végétariens ?"],
+    ["I have celiac disease. I can’t eat wheat, barley, or rye.","Tengo enfermedad celíaca. No puedo comer trigo, cebada ni centeno.","J’ai la maladie cœliaque. Je ne peux pas manger de blé, d’orge ni de seigle."],
+    ["Can you prepare my meal separately with clean utensils?","¿Puede preparar mi comida por separado con utensilios limpios?","Pouvez-vous préparer mon repas séparément avec des ustensiles propres ?"],
+    ["Is this cooked in the same oil as breaded foods?","¿Se cocina en el mismo aceite que los alimentos empanizados?","Est-ce cuit dans la même huile que les aliments panés ?"],
+    ["The bill, please.","La cuenta, por favor.","L’addition, s’il vous plaît."]
+  ],
+  "Getting Around":[
+    ["Where is the bus stop?","¿Dónde está la parada de autobús?","Où est l’arrêt de bus ?"],
+    ["Does this bus go downtown?","¿Este autobús va al centro?","Est-ce que ce bus va au centre-ville ?"],
+    ["One ticket, please.","Un boleto, por favor.","Un billet, s’il vous plaît."],
+    ["Can you take me to this address?","¿Me puede llevar a esta dirección?","Pouvez-vous m’emmener à cette adresse ?"],
+    ["Can you show me on the map?","¿Me puede mostrar dónde está en el mapa?","Pouvez-vous me montrer où c’est sur la carte ?"]
+  ],
+  "Money & Shopping":[
+    ["How much does this cost?","¿Cuánto cuesta esto?","Combien ça coûte ?"],
+    ["Can I pay by card?","¿Puedo pagar con tarjeta?","Puis-je payer par carte ?"],
+    ["Where is the nearest ATM?","¿Dónde está el cajero automático más cercano?","Où est le distributeur le plus proche ?"]
+  ],
+  "Getting Help":[
+    ["I need help.","Necesito ayuda.","J’ai besoin d’aide."],
+    ["Where is the nearest pharmacy?","¿Dónde está la farmacia más cercana?","Où est la pharmacie la plus proche ?"],
+    ["Please call an ambulance.","Llame a una ambulancia, por favor.","Appelez une ambulance, s’il vous plaît."],
+    ["I lost my passport.","Perdí mi pasaporte.","J’ai perdu mon passeport."]
+  ]
+};
+let phraseCountry, activePhrase;
+
+function resetPhraseButton(listen){
+ listen.textContent='Listen';
+ listen.setAttribute('aria-pressed','false');
+}
+function stopPhrase(){
+ if(!activePhrase)return;
+ resetPhraseButton(activePhrase.listen);
+ activePhrase=null;
+ window.speechSynthesis.cancel();
+}
+function speakPhrase(translation,locale,listen){
+ const same=activePhrase?.listen===listen;
+ stopPhrase();
+ if(same)return;
+ const speech=window.speechSynthesis;
+ const utterance=new SpeechSynthesisUtterance(translation);
+ utterance.lang=locale;
+ utterance.rate=0.88;
+ const language=locale.split('-')[0];
+ const matching=speech.getVoices().filter(voice=>voice.lang.toLowerCase().replace('_','-').split('-')[0]===language);
+ const exact=matching.filter(voice=>voice.lang.toLowerCase().replace('_','-')===locale.toLowerCase());
+ const voice=exact.find(candidate=>candidate.localService)||exact[0]||
+   matching.find(candidate=>candidate.localService)||matching[0];
+ if(voice)utterance.voice=voice;
+ activePhrase={listen,utterance};
+ listen.textContent='Stop';
+ listen.setAttribute('aria-pressed','true');
+ $('phrase-audio-status').textContent='';
+ function finish(error){
+  if(activePhrase?.utterance!==utterance)return;
+  activePhrase=null;
+  resetPhraseButton(listen);
+  if(error)$('phrase-audio-status').textContent='Audio is unavailable for this phrase. You can still show the translation.';
+ }
+ utterance.onend=()=>finish(false);
+ utterance.onerror=()=>finish(true);
+ try{speech.speak(utterance)}catch{finish(true)}
+}
+function renderPhrases(){
+ stopPhrase();
+ const language=$('phrase-language').value;
+ const locale=language==='fr'?(current.countryCode==='CA'?'fr-CA':'fr-FR'):'es-MX';
+ const index=language==='fr'?2:1;
+ const canSpeak=Boolean(window.speechSynthesis&&window.SpeechSynthesisUtterance);
+ const list=$('phrases');
+ list.replaceChildren();
+ $('phrase-audio-status').textContent=canSpeak?'':'Audio is unavailable in this browser.';
+ for(const [group,rows] of Object.entries(phraseGroups)){
+  const details=node('details','','phrase-group');
+  details.open=group==='Everyday';
+  details.append(node('summary',group));
+  for(const pair of rows){
+   const translation=pair[index];
+   const row=node('div','','phrase');
+   const copy=node('div');
+   const translated=node('div',translation);
+   translated.lang=locale;
+   copy.append(node('strong',pair[0]),translated);
+   row.append(copy);
+   if(canSpeak){
+    const listen=button('Listen',()=>speakPhrase(translation,locale,listen),'phrase-listen');
+    listen.setAttribute('aria-label','Play or stop the translation of '+pair[0]);
+    listen.setAttribute('aria-pressed','false');
+    row.append(listen);
+   }
+   details.append(row);
+  }
+  list.append(details);
+ }
+}
+function renderResources(){const code=current.countryCode,em=emergencies[code]||(eu.has(code)?'112':'Check official local emergency numbers');$('emergency').textContent=em;const links=$('local-links');links.replaceChildren(anchor('Canadian Travel Advisories ↗','https://travel.gc.ca/travelling/advisories'),node('span',' · '),anchor('Canadian Embassies and Consulates ↗','https://travel.gc.ca/assistance/embassies-consulates'));const trans=$('transport-links');trans.replaceChildren(anchor('Local Taxis ↗','https://www.google.com/maps/search/?api=1&query='+encodeURIComponent('Taxi '+current.name+' '+current.country)),node('span',' · '),anchor('Public Transport ↗','https://www.google.com/maps/search/?api=1&query='+encodeURIComponent('Bus station '+current.name+' '+current.country)),node('span',' · '),anchor('Check Uber Availability ↗','https://www.uber.com/global/en/cities/'));if(phraseCountry!==code){
+ phraseCountry=code;
+ $('phrase-language').value=['FR','BE','CH'].includes(code)?'fr':'es';
+ renderPhrases();
+}}
 function downloadItinerary(){
  const file=new Blob([itineraryText()+'\n'],{type:'text/plain;charset=utf-8'});
  const url=URL.createObjectURL(file),link=node('a');
@@ -253,7 +365,7 @@ async function copyItinerary(){
  }catch{window.prompt('Select and copy your itinerary:',content)}
 }
 let installPrompt=null;addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;$('install-app').hidden=false});addEventListener('appinstalled',()=>{$('install-app').hidden=true;installPrompt=null});
-function start(){$('install-app').onclick=async()=>{if(installPrompt){try{await installPrompt.prompt()}finally{installPrompt=null;$('install-app').hidden=true}}};for(const id of ['from-currency','to-currency']){for(const c of currencies){const o=node('option',c);o.value=c;$(id).append(o)}}$('from-currency').value='CAD';$('to-currency').value=countryCurrencies[current.countryCode]||'USD';$('city-form').addEventListener('submit',citySearch);$('add-destination').onclick=()=>{$('add-panel').hidden=!$('add-panel').hidden;if(!$('add-panel').hidden)$('city-query').focus()};for(const t of ['explore','plan','tools'])$('tab-'+t).onclick=()=>setTab(t);$('search').oninput=()=>renderPlaces(false);for(const id of ['distance','price','sort'])$(id).onchange=()=>{if(id==='distance'&&$('distance').value!=='all'&&!origin()){$('distance').value='all';$('refresh-status').textContent='Save accommodation coordinates in My Plan or enable GPS before filtering by distance.'}renderPlaces(false)};$('catalogue-import').onclick=importCatalogue;$('reset-map').onclick=()=>showAll(true);$('near').onclick=nearMe;setupLocation();$('clear-pin').onclick=()=>{if(!canEdit())return;lookupVersion++;locationKey='';plan().pin=null;if(!gps)$('distance').value='all';savePlan();renderPlan();renderPlaces(false);$('plan-status').textContent='Accommodation pin removed.'};for(const [id,k] of [['trip-start','start'],['trip-end','end'],['notes','notes']])$(id).oninput=()=>{plan()[k]=$(id).value;savePlan()};$('add-plan-place').onclick=()=>{const p=placesForCurrent().find(x=>x.name===$('plan-place').value);if(p)addToPlan(p)};$('custom-plan-form').onsubmit=e=>{e.preventDefault();const name=$('custom-plan').value.trim();if(name){plan().items.push({id:Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),name,date:$('plan-date').value,time:$('plan-time').value,desc:'',url:''});$('custom-plan').value='';savePlan();drawPlanItems()}};$('share-plan').onclick=()=>shareText(current.name+' itinerary',itineraryText());$('copy-plan').onclick=copyItinerary;$('download-plan').onclick=downloadItinerary;$('weather-refresh').onclick=weather;$('rate-refresh').onclick=fetchRate;for(const id of ['amount','rate'])$(id).oninput=updateMoney;for(const id of ['from-currency','to-currency'])$(id).onchange=()=>{$('rate').value='';$('rate-status').textContent='';updateMoney()};for(const id of ['bill','tip-percent','split'])$(id).oninput=tip;$('translate').onclick=()=>{const text=$('translate-text').value;window.open('https://translate.google.com/?sl=auto&tl='+encodeURIComponent($('translate-lang').value)+'&text='+encodeURIComponent(text)+'&op=translate','_blank','noopener')};const online=()=>{$('offline-banner').hidden=navigator.onLine};addEventListener('online',online);addEventListener('offline',online);online();initMap();render();renderPlan();renderResources();clock();setInterval(clock,30000);tip();updateMoney();if('serviceWorker'in navigator){navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{$('offline-status').textContent='Offline app shell ready. Saved places and plans work offline; maps, forecasts, rates and new discovery require internet.'}).catch(()=>{$('offline-status').textContent='Offline app setup not available in this browser.'})}else $('offline-status').textContent='Offline app installation not supported in this browser.';}
+function start(){$('install-app').onclick=async()=>{if(installPrompt){try{await installPrompt.prompt()}finally{installPrompt=null;$('install-app').hidden=true}}};for(const id of ['from-currency','to-currency']){for(const c of currencies){const o=node('option',c);o.value=c;$(id).append(o)}}$('from-currency').value='CAD';$('to-currency').value=countryCurrencies[current.countryCode]||'USD';$('city-form').addEventListener('submit',citySearch);$('add-destination').onclick=()=>{$('add-panel').hidden=!$('add-panel').hidden;if(!$('add-panel').hidden)$('city-query').focus()};for(const t of ['explore','plan','tools'])$('tab-'+t).onclick=()=>setTab(t);$('search').oninput=()=>renderPlaces(false);for(const id of ['distance','price','sort'])$(id).onchange=()=>{if(id==='distance'&&$('distance').value!=='all'&&!origin()){$('distance').value='all';$('refresh-status').textContent='Save accommodation coordinates in My Plan or enable GPS before filtering by distance.'}renderPlaces(false)};$('catalogue-import').onclick=importCatalogue;$('reset-map').onclick=()=>showAll(true);$('near').onclick=nearMe;setupLocation();$('clear-pin').onclick=()=>{if(!canEdit())return;lookupVersion++;locationKey='';plan().pin=null;if(!gps)$('distance').value='all';savePlan();renderPlan();renderPlaces(false);$('plan-status').textContent='Accommodation pin removed.'};for(const [id,k] of [['trip-start','start'],['trip-end','end'],['notes','notes']])$(id).oninput=()=>{plan()[k]=$(id).value;savePlan()};$('add-plan-place').onclick=()=>{const p=placesForCurrent().find(x=>x.name===$('plan-place').value);if(p)addToPlan(p)};$('custom-plan-form').onsubmit=e=>{e.preventDefault();const name=$('custom-plan').value.trim();if(name){plan().items.push({id:Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),name,date:$('plan-date').value,time:$('plan-time').value,desc:'',url:''});$('custom-plan').value='';savePlan();drawPlanItems()}};$('share-plan').onclick=()=>shareText(current.name+' itinerary',itineraryText());$('copy-plan').onclick=copyItinerary;$('download-plan').onclick=downloadItinerary;$('weather-refresh').onclick=weather;$('rate-refresh').onclick=fetchRate;for(const id of ['amount','rate'])$(id).oninput=updateMoney;for(const id of ['from-currency','to-currency'])$(id).onchange=()=>{$('rate').value='';$('rate-status').textContent='';updateMoney()};for(const id of ['bill','tip-percent','split'])$(id).oninput=tip;$('phrase-language').onchange=renderPhrases;$('translate').onclick=()=>{const text=$('translate-text').value;window.open('https://translate.google.com/?sl=auto&tl='+encodeURIComponent($('translate-lang').value)+'&text='+encodeURIComponent(text)+'&op=translate','_blank','noopener')};const online=()=>{$('offline-banner').hidden=navigator.onLine};addEventListener('online',online);addEventListener('offline',online);online();initMap();render();renderPlan();renderResources();clock();setInterval(clock,30000);tip();updateMoney();if('serviceWorker'in navigator){navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{$('offline-status').textContent='Offline app shell ready. Saved places and plans work offline; maps, forecasts, rates and new discovery require internet.'}).catch(()=>{$('offline-status').textContent='Offline app setup not available in this browser.'})}else $('offline-status').textContent='Offline app installation not supported in this browser.';}
 let previousDestination;
 window.tripPlannerBridge={
   publicMapView:()=>{leafletView();if(map)map.invalidateSize();},
