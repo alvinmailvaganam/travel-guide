@@ -101,16 +101,27 @@ const site = 'https://en.wikivoyage.org';
 const agent = 'TripPlannerCatalogue/1.0 (https://github.com/alvinmailvaganam/travel-guide)';
 const suggestions = {
   see: ['Culture', 'Beach', 'Nature', 'Wildlife'],
-  do: ['Culture', 'Nature', 'Beach', 'Wildlife'],
-  eat: ['Food', 'Vegetarian', 'Street'],
-  drink: ['Nightlife', 'Food'],
-  buy: ['Shopping']
+  do: ['Culture', 'Nature', 'Beach', 'Wildlife', 'Nightlife'],
+  eat: ['Food', 'Vegetarian', 'GlutenFree', 'Street', 'Nightlife'],
+  drink: ['Nightlife', 'Dive', 'Clubs', 'Food'],
+  buy: ['Shopping', 'Bank', 'Pharmacy', 'Essentials'],
+  go: ['Transport', 'Rental'],
+  other: ['Bank', 'Transport', 'Rental', 'Pharmacy', 'Hospital', 'Essentials']
 };
 const descriptors = {
-  Food: 'A place to eat', Vegetarian: 'A restaurant tagged as fully plant-based', Street: 'A food stall',
+  Food: 'A place to eat', Vegetarian: 'A restaurant with vegetarian options listed',
+  GlutenFree: 'A restaurant with gluten-free options listed', Street: 'A street food venue',
   Beach: 'A beach', Culture: 'A cultural attraction', Nature: 'An outdoor attraction',
-  Wildlife: 'A wildlife attraction', Nightlife: 'A bar or evening venue', Shopping: 'A shop or market'
+  Wildlife: 'A wildlife attraction', Nightlife: 'A bar or evening venue', Shopping: 'A shop or market',
+  Dive: 'A pub', Clubs: 'A nightclub', Bank: 'A bank or ATM', Transport: 'A transport stop',
+  Rental: 'A car rental business', Pharmacy: 'A pharmacy', Hospital: 'A hospital', Essentials: 'A public service'
 };
+const importCategories = new Set(Object.keys(descriptors));
+
+function inScope(item, categories) {
+  return Object.hasOwn(suggestions, item.section) &&
+    (!categories.length || suggestions[item.section].some(kind => categories.includes(kind)));
+}
 
 const normalize = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -130,7 +141,7 @@ function website(value) {
 
 function listings(text) {
   const result = [];
-  for (const match of text.matchAll(/\{\{\s*(see|do|eat|drink|buy|listing)\s*(?=\|)/gi)) {
+  for (const match of text.matchAll(/\{\{\s*(see|do|eat|drink|buy|go|listing)\s*(?=\|)/gi)) {
     let end = match.index + match[0].length;
     let depth = 1;
     let part = '';
@@ -157,22 +168,41 @@ function listings(text) {
   return result;
 }
 
-function category(tags) {
-  if (['restaurant', 'cafe', 'fast_food', 'food_court', 'ice_cream'].includes(tags.amenity)) {
-    if (tags['diet:vegan'] === 'only' || tags['diet:vegetarian'] === 'only') return 'Vegetarian';
-    return 'Food';
+function placeTags(tags, item) {
+  const { amenity, tourism, natural, shop, leisure } = tags;
+  if (['restaurant', 'cafe', 'fast_food', 'food_court', 'ice_cream'].includes(amenity)) {
+    const description = String(item.content ?? '').toLowerCase();
+    const offers = term => description.split(/[.!?\n]/).some(sentence =>
+      !/\b(?:no|not|without|unclear|may|might)\b/.test(sentence) && term.test(sentence));
+    const foodTags = [];
+    if (tags['diet:gluten_free'] === 'only' ||
+        offers(/\b(?:serves|offers|has|with)\b[^;]{0,60}\bgluten[- ]free (?:options|dishes|menu|food)\b|\b(?:a |an )?(?:dedicated|entirely|fully) gluten[- ]free\b/)) foodTags.push('GlutenFree');
+    if (['yes', 'only'].includes(tags['diet:vegan']) ||
+        ['yes', 'only'].includes(tags['diet:vegetarian']) ||
+        offers(/\b(?:vegetarian|vegan) (?:restaurant|cafe|café|menu|options|dishes)\b/)) foodTags.push('Vegetarian');
+    if (tags.street_vendor === 'yes' ||
+        offers(/\bstreet food\b|\bfood (?:truck|stand|stall)\b|\btaco (?:stand|stall)\b/)) foodTags.push('Street');
+    return [...foodTags, 'Food'];
   }
-  if (tags.amenity === 'marketplace' || tags.shop && tags.shop !== 'no') return 'Shopping';
-  if (['bar', 'pub', 'nightclub'].includes(tags.amenity)) return 'Nightlife';
-  if (tags.natural === 'beach') return 'Beach';
-  if (['zoo', 'aquarium'].includes(tags.tourism)) return 'Wildlife';
-  if (tags.historic || ['museum', 'gallery', 'artwork'].includes(tags.tourism)) return 'Culture';
-  if (tags.water === 'cenote' || tags.natural === 'cave_entrance' || ['park', 'nature_reserve'].includes(tags.leisure)) return 'Nature';
-  if (tags.tourism === 'attraction') return 'Culture';
-  return '';
+  if (amenity === 'marketplace' || shop && shop !== 'no') return ['Shopping'];
+  if (amenity === 'pub') return ['Dive', 'Nightlife'];
+  if (amenity === 'nightclub') return ['Clubs', 'Nightlife'];
+  if (amenity === 'bar') return ['Nightlife'];
+  if (natural === 'beach') return ['Beach'];
+  if (['zoo', 'aquarium'].includes(tourism)) return ['Wildlife'];
+  if (tags.historic || ['museum', 'gallery', 'artwork'].includes(tourism)) return ['Culture'];
+  if (tags.water === 'cenote' || natural === 'cave_entrance' || ['park', 'nature_reserve'].includes(leisure)) return ['Nature'];
+  if (tourism === 'attraction') return ['Culture'];
+  if (['bank', 'atm'].includes(amenity)) return ['Bank'];
+  if (['bus_station', 'ferry_terminal'].includes(amenity) || tags.railway === 'station') return ['Transport'];
+  if (amenity === 'car_rental') return ['Rental'];
+  if (amenity === 'pharmacy') return ['Pharmacy'];
+  if (amenity === 'hospital') return ['Hospital'];
+  if (['police', 'toilets', 'post_office'].includes(amenity)) return ['Essentials'];
+  return [];
 }
 
-function matchingPlaces(wiki, osm, destination, existing) {
+function matchingPlaces(wiki, osm, destination, existing, categoriesToImport = []) {
   const used = new Set([...destination.seed, ...existing].map(normalize));
   const added = [];
   const categories = {};
@@ -193,7 +223,7 @@ function matchingPlaces(wiki, osm, destination, existing) {
   for (const item of wiki) {
     const name = plain(item.name, 120);
     const key = normalize(name);
-    if (!name || key.length < 5 || !Object.hasOwn(suggestions, item.section) || seen.has(key)) continue;
+    if (!name || key.length < 5 || !inScope(item, categoriesToImport) || seen.has(key)) continue;
     seen.add(key);
     if (used.has(key)) { duplicate++; continue; }
     const wikiLat = item.lat && Number(item.lat);
@@ -205,18 +235,22 @@ function matchingPlaces(wiki, osm, destination, existing) {
       const eastWest = (lon - wikiLng) * 111195 * Math.cos(wikiLat * Math.PI / 180);
       return lat >= south && lat <= north && lon >= west && lon <= east &&
         Math.hypot(northSouth, eastWest) <= 250 &&
-        suggestions[item.section].includes(category(row.tags));
+        placeTags(row.tags, item).some(kind => suggestions[item.section].includes(kind));
     });
     if (matches.length !== 1) { skipped++; continue; }
     const row = matches[0];
-    const kind = category(row.tags);
+    const tags = placeTags(row.tags, item);
+    const kind = categoriesToImport.length ? tags.find(tag => categoriesToImport.includes(tag)) : tags[0];
+    if (!kind) { skipped++; continue; }
     const { lat, lon } = row.center ?? row;
     const address = plain(item.address, 180) ||
       [plain(row.tags['addr:housenumber'], 15), plain(row.tags['addr:street'], 145)].filter(Boolean).join(' ');
     const cuisine = plain(row.tags.cuisine, 80).replaceAll(';', ', ').replaceAll('_', ' ');
-    const desc = descriptors[kind] + ' in the ' + destination.article + ' area' + (cuisine ? ' serving ' + cuisine + ' cuisine.' : '.');
+    const dietNote = tags.includes('GlutenFree') ? ' Confirm ingredients and preparation with the venue.' : '';
+    const desc = descriptors[kind] + ' in the ' + destination.article + ' area' +
+      (cuisine ? ' serving ' + cuisine + ' cuisine.' : '.') + dietNote;
     added.push({
-      name, desc, address, tags: kind === 'Vegetarian' || kind === 'Street' ? [kind, 'Food'] : [kind],
+      name, desc, address, tags,
       point: [lat, lon], website: website(item.url || row.tags.website),
       source: 'https://www.openstreetmap.org/' + row.type + '/' + row.id,
       recommendation, price: 'unknown', osm: false
@@ -236,7 +270,7 @@ async function readSource(url, timeout = 14000) {
   return response.json();
 }
 
-async function fetchListings(destination) {
+async function fetchListings(destination, categoriesToImport = []) {
   const params = new URLSearchParams({
     action: 'parse', page: destination.article, prop: 'wikitext', format: 'json', formatversion: '2'
   });
@@ -250,7 +284,7 @@ async function fetchListings(destination) {
     const name = plain(item.name, 120);
     const key = normalize(name);
     const lat = item.lat && Number(item.lat), lon = item.long && Number(item.long);
-    if (!name || known.has(key) || !Object.hasOwn(suggestions, item.section) ||
+    if (!name || known.has(key) || !inScope(item, categoriesToImport) ||
         !Number.isFinite(lat) || !Number.isFinite(lon) ||
         lat < south || lat > north || lon < west || lon > east) continue;
     lookups.set(key, { name, lat, lon });
@@ -288,4 +322,4 @@ async function fetchListings(destination) {
   return { wiki: records, osm: [...elements.values()], lookupFailures };
 }
 
-module.exports = { destinations, fetchListings, listings, matchingPlaces };
+module.exports = { destinations, fetchListings, importCategories, listings, matchingPlaces };
