@@ -344,6 +344,8 @@ function renderPhrases(){
   list.append(details);
  }
 }
+const emergencies={MX:'911',CA:'911',US:'911',GB:'999 or 112',AU:'000',NZ:'111',JP:'110 police · 119 fire/ambulance',TH:'191 police · 1669 medical',CH:'112'};
+const eu=new Set(['AT','BE','HR','CY','CZ','DK','EE','FI','FR','DE','GR','HU','IE','IT','LV','LT','LU','MT','NL','PL','PT','RO','SK','SI','ES','SE']);
 function renderResources(){const code=current.countryCode,em=emergencies[code]||(eu.has(code)?'112':'Check official local emergency numbers');$('emergency').textContent=em;const links=$('local-links');links.replaceChildren(anchor('Canadian Travel Advisories ↗','https://travel.gc.ca/travelling/advisories'),node('span',' · '),anchor('Canadian Embassies and Consulates ↗','https://travel.gc.ca/assistance/embassies-consulates'));const trans=$('transport-links');trans.replaceChildren(anchor('Local Taxis ↗','https://www.google.com/maps/search/?api=1&query='+encodeURIComponent('Taxi '+current.name+' '+current.country)),node('span',' · '),anchor('Public Transport ↗','https://www.google.com/maps/search/?api=1&query='+encodeURIComponent('Bus station '+current.name+' '+current.country)),node('span',' · '),anchor('Check Uber Availability ↗','https://www.uber.com/global/en/cities/'));if(phraseCountry!==code){
  phraseCountry=code;
  $('phrase-language').value=['FR','BE','CH'].includes(code)?'fr':'es';
