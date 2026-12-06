@@ -41,8 +41,8 @@ async function importCatalogue(request) {
       throw new HttpsError('permission-denied', 'Only the administrator can import places.');
     }
     const now = Date.now();
-    if (now - (previous.data()?.startedAt ?? 0) < 90000) {
-      throw new HttpsError('resource-exhausted', 'Wait 90 seconds between imports for this destination.');
+    if (now - (previous.data()?.startedAt ?? 0) < 3600000) {
+      throw new HttpsError('resource-exhausted', 'Try again in an hour. This keeps requests to the public map service occasional.');
     }
     tx.set(attempt, { startedAt: now });
   });
