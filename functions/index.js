@@ -27,46 +27,106 @@ async function requireAccess(auth, tripId, tx) {
   }
 }
 
+async function requireAdministrator(token, tx) {
+  if (!token) throw new HttpsError('unauthenticated', 'Sign in as the administrator.');
+  const admin = await tx.get(db.doc('settings/tripAdmin'));
+  if (!isAdministrator(token, admin.data()?.email)) {
+    throw new HttpsError('permission-denied', 'Only the administrator can import places.');
+  }
+}
+
+function catalogueDocs(destinationId) {
+  if (!destinations.has(destinationId)) {
+    throw new HttpsError('invalid-argument', 'Choose a destination with import sources.');
+  }
+  return {
+    attempt: db.collection('catalogueImportRuns').doc(destinationId),
+    published: db.collection('publishedCatalogues').doc(destinationId)
+  };
+}
+
 async function importCatalogue(request) {
   const { destinationId, categories = [] } = request.data ?? {};
   if (!Array.isArray(categories) || categories.length > importCategories.size ||
       categories.some(tag => !importCategories.has(tag))) {
     throw new HttpsError('invalid-argument', 'Choose valid place categories.');
   }
-  const destination = destinations.get(destinationId);
-  if (!destination) throw new HttpsError('invalid-argument', 'Choose a destination with import sources.');
+  const { attempt, published } = catalogueDocs(destinationId);
   const token = request.auth?.token;
-  if (!token) throw new HttpsError('unauthenticated', 'Sign in as the administrator.');
-  const attempt = db.collection('catalogueImportRuns').doc(destinationId);
-  const published = db.collection('publishedCatalogues').doc(destinationId);
-  await db.runTransaction(async tx => {
-    const [admin, previous] = await tx.getAll(db.doc('settings/tripAdmin'), attempt);
-    if (!isAdministrator(token, admin.data()?.email)) {
-      throw new HttpsError('permission-denied', 'Only the administrator can import places.');
-    }
-    const now = Date.now();
-    if (now - (previous.data()?.startedAt ?? 0) < 3600000) {
+  const destination = destinations.get(destinationId);
+  const scope = [...new Set(categories)].sort().join(',');
+  const run = await db.runTransaction(async tx => {
+    await requireAdministrator(token, tx);
+    const [previous, snapshot] = await tx.getAll(attempt, published);
+    const last = previous.data() ?? {};
+    const startedAt = Date.now();
+    if (startedAt - (last.startedAt ?? 0) < 3600000) {
+      if (last.scope === scope && last.report?.candidates.length) return { report: last.report };
       throw new HttpsError('resource-exhausted', 'Try again in an hour. This keeps requests to the public map service occasional.');
     }
-    tx.set(attempt, { startedAt: now });
+    const existing = snapshot.data()?.places ?? [];
+    const offset = last.scope === scope ? last.nextOffset ?? 0 : 0;
+    tx.set(attempt, { startedAt, scope, nextOffset: offset });
+    return { startedAt, offset, existing };
   });
+  if (run.report) return run.report;
 
   let external;
   try {
-    external = await fetchListings(destination, categories);
+    external = await fetchListings(destination, categories, run.existing.map(place => place.name), run.offset);
   } catch (error) {
     console.warn('Catalogue sources unavailable', { destinationId, message: error.message });
     throw new HttpsError('unavailable', 'A catalogue source is unavailable. Try again later.');
   }
+  const matches = matchingPlaces(external.wiki, external.osm, destination, run.existing.map(place => place.name), categories);
+  const report = {
+    startedAt: run.startedAt,
+    candidates: matches.added,
+    duplicates: external.duplicates,
+    skipped: matches.skipped,
+    lookupFailures: external.lookupFailures,
+    sourceFailures: external.sourceFailures,
+    unscanned: external.unscanned
+  };
+  await attempt.update({ report, nextOffset: external.nextOffset });
+  return report;
+}
+
+async function publishCatalogue(request) {
+  const { destinationId, startedAt, checked } = request.data ?? {};
+  const { attempt, published } = catalogueDocs(destinationId);
+  if (!Number.isSafeInteger(startedAt) || !Array.isArray(checked) || !checked.length ||
+      checked.length > 12 || checked.some(index => !Number.isInteger(index) || index < 0 || index >= 12) ||
+      new Set(checked).size !== checked.length) {
+    throw new HttpsError('invalid-argument', 'Choose the places you checked.');
+  }
   return db.runTransaction(async tx => {
-    const snapshot = await tx.get(published);
+    await requireAdministrator(request.auth?.token, tx);
+    const [pending, snapshot] = await tx.getAll(attempt, published);
+    const run = pending.data();
+    const candidates = run?.report?.candidates ?? [];
+    if (run?.startedAt !== startedAt || checked.some(index => index >= candidates.length)) {
+      throw new HttpsError('failed-precondition', 'Run Scrape to Database again to get a current batch.');
+    }
     const existing = snapshot.data()?.places ?? [];
-    const report = matchingPlaces(external.wiki, external.osm, destination, existing.map(place => place.name), categories);
-    if (existing.length + report.added.length > 250) {
+    const known = new Set(existing.map(place => place.source));
+    const added = [];
+    const categories = {};
+    const selectedCategories = run.scope.split(',').filter(Boolean);
+    for (const index of checked) {
+      const place = candidates[index];
+      if (known.has(place.source)) continue;
+      known.add(place.source);
+      added.push(place);
+      const kind = selectedCategories.length ? place.tags.find(tag => selectedCategories.includes(tag)) : place.tags[0];
+      categories[kind] = (categories[kind] ?? 0) + 1;
+    }
+    if (existing.length + added.length > 250) {
       throw new HttpsError('resource-exhausted', 'This destination has reached the 250 imported-place limit.');
     }
-    if (report.added.length) tx.set(published, { places: [...existing, ...report.added], updatedAt: new Date() });
-    return { imported: report.added.length, categories: report.categories, duplicates: report.duplicate, skipped: report.skipped, lookupFailures: external.lookupFailures };
+    if (added.length) tx.set(published, { places: [...existing, ...added], updatedAt: new Date() });
+    tx.update(attempt, { 'report.candidates': [] });
+    return { imported: added.length, categories };
   });
 }
 
@@ -79,6 +139,7 @@ exports.tripMaps = onCall({
 }, async request => {
   const { action, tripId } = request.data ?? {};
   if (action === 'importCatalogue') return importCatalogue(request);
+  if (action === 'publishCatalogue') return publishCatalogue(request);
   if (action !== 'map') throw new HttpsError('invalid-argument', 'Choose a map action.');
 
   await db.runTransaction(async tx => {

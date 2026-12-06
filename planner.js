@@ -237,6 +237,8 @@ function updateDiscoveryControls(){
  window.tripGoogleMap?.updateAccess();
  $('catalogue-import').hidden=!isAdmin()||!canImportCatalogue();
  $('catalogue-status').hidden=!isAdmin()||!$('catalogue-status').textContent;
+ const review=$('catalogue-review');
+ review.hidden=!isAdmin()||review.dataset.destination!==current.id||!review.childElementCount;
 }
 function loadCatalogue(force=false,destination=current){
  const cloud=window.tripCloud;
@@ -270,6 +272,60 @@ function catalogueStatus(text){
  $('catalogue-status').textContent=text;
  $('catalogue-status').hidden=!text||!isAdmin();
 }
+function showCatalogueReview(destination, report){
+ const review=$('catalogue-review');
+ review.replaceChildren();
+ review.dataset.destination=destination.id;
+ review.hidden=!report.candidates.length;
+ if(review.hidden)return;
+ review.append(node('p','Check that the location matches and is still operating. Select only the places you can confirm.','muted'));
+ const list=node('ul');
+ const checks=[];
+ const publish=button('Publish Checked Places',async()=>{
+  if(!isAdmin()||current.id!==destination.id)return;
+  const checked=checks.flatMap((input,index)=>input.checked?[index]:[]);
+  if(!checked.length)return;
+  publish.disabled=true;
+  try{
+   const result=await window.tripCloud.mapsRequest({action:'publishCatalogue',destinationId:destination.id,startedAt:report.startedAt,checked});
+   if(review.dataset.destination===destination.id){
+    review.replaceChildren();
+    review.hidden=true;
+   }
+   const counts=Object.entries(result.categories).map(([tag,count])=>count+' '+(CATS[tag]?.[0]||tag));
+   const summary=destination.name+' · '+result.imported+' imported'+(counts.length?' ('+counts.join(', ')+')':'')+'.';
+   if(current.id===destination.id)catalogueStatus(summary);
+   if(result.imported){
+    try{await loadCatalogue(true,destination)}catch{if(current.id===destination.id)catalogueStatus(summary+' Reload the page to see the new places.')}
+   }
+  }catch(error){
+   if(current.id===destination.id)catalogueStatus(error.code==='functions/failed-precondition'?
+    'This review has expired. Run Scrape to Database again.':'The checked places could not be published. Try again.');
+   publish.disabled=false;
+  }
+ },'primary');
+ publish.disabled=true;
+ for(const place of report.candidates){
+  const row=node('li');
+  const title=node('strong',place.name);
+  row.append(title,node('div',[place.address,place.tags.map(tag=>CATS[tag]?.[0]||tag).join(', ')].filter(Boolean).join(' · '),'muted'));
+  const map=anchor('Check in Google Maps ↗','https://www.google.com/maps/search/?'+new URLSearchParams({api:'1',query:place.name+', '+destination.name+', Quintana Roo, Mexico'}));
+  const links=node('div','','row');
+  links.append(map,anchor('Compare OpenStreetMap Pin ↗',place.source));
+  if(place.recommendation)links.append(anchor('Recommended by '+place.recommendation[0]+' ↗',place.recommendation[1]));
+  const confirm=node('label');
+  const checkbox=node('input');
+  checkbox.type='checkbox';
+  checkbox.disabled=true;
+  map.addEventListener('click',()=>{checkbox.disabled=false});
+  checkbox.addEventListener('change',()=>{publish.disabled=!checks.some(input=>input.checked)});
+  checks.push(checkbox);
+  confirm.append(checkbox,document.createTextNode(' Location and opening status confirmed'));
+  row.append(links,confirm);
+  list.append(row);
+ }
+ review.append(list,publish);
+}
 async function importCatalogue(){
  if(!isAdmin()||!canImportCatalogue()||$('catalogue-import').disabled)return;
  const destination=current, button=$('catalogue-import');
@@ -284,14 +340,15 @@ async function importCatalogue(){
  catalogueStatus('Checking '+scopeLabel+' in '+destination.name+'…');
  try{
   const report=await window.tripCloud.mapsRequest({action:'importCatalogue',destinationId:destination.id,categories:scope});
-  const counts=Object.entries(report.categories).map(([tag,count])=>count+' '+(CATS[tag]?.[0]||tag));
-  const outcome=report.imported?report.imported+' imported ('+counts.join(', ')+')':'No new verified places to import';
+  if(current.id!==destination.id||!isAdmin())return;
+  const candidateCount=report.candidates.length;
+  const outcome=candidateCount?candidateCount+' ready for your Google Maps check':'No clear new matches in this batch';
   const summary=destination.name+' · '+scopeLabel+' · '+outcome+
-   ' · '+report.duplicates+' duplicates · '+report.skipped+' unverified matches skipped.'+(report.lookupFailures?' Some map lookups were unavailable.':'');
+   ' · '+report.duplicates+' duplicates · '+report.skipped+' unverified matches skipped.'+
+   (report.unscanned?' More leads are available for a later scan.':'')+
+   (report.lookupFailures||report.sourceFailures?' Some sources did not respond.':'');
   catalogueStatus(summary);
-  if(report.imported){
-   try{await loadCatalogue(true,destination)}catch{catalogueStatus(summary+' Reload the page to see the new places.')}
-  }
+  showCatalogueReview(destination,report);
  }catch(error){
   catalogueStatus(error.code==='functions/resource-exhausted'||error.code==='functions/unavailable'?
    error.message.replace(/\s*\[\d{3}\]$/,''):'The import could not finish. Try again later.');

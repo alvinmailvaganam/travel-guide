@@ -98,6 +98,26 @@ const destinations = new Map([
   ]
 ]);
 const site = 'https://en.wikivoyage.org';
+const breakfast = ['Superfoods Life', 'https://www.superfoodslife.com/best-breakfast-tulum/'];
+const tulumDining = ['MICHELIN Guide', 'https://guide.michelin.com/ca/en/quintana-roo/tulum_2069429/restaurants'];
+const playaDining = ['MICHELIN Guide', 'https://guide.michelin.com/ca/en/quintana-roo/playa-del-carmen_2068368/restaurants'];
+const rivieraTourism = ['Mexican Caribbean', 'https://mexicancaribbean.travel/destinations/playa-del-carmen'];
+const cozumelTourism = ['Mexican Caribbean', 'https://mexicancaribbean.travel/destinations/isla-cozumel'];
+const researchedSources = new Map([
+  ['Tulum', [
+    [breakfast, 'eat', ['Botánica Garden Café', "Ki'Bok Coffee", 'Italdo Cafe Bistro', "Ziggy's", 'Alma Verde']],
+    [tulumDining, 'eat', ['Mestixa', 'Cetli', 'NÜ Tulum', 'Casa Banana', 'Hartwood']]
+  ]],
+  ['Riviera Maya', [
+    [playaDining, 'eat', ['Axiote Cocina de Mexico', 'Le Chique', 'Cocina de Autor Riviera Maya', 'Bu’ul', 'Woodend']],
+    [rivieraTourism, 'see', ['Punta Esmeralda', 'Cenote Jardín del Edén', 'Cenote Cristalino', 'Cenote Azul']]
+  ]],
+  ['Cozumel', [
+    [cozumelTourism, 'see', ['Faro Celarain', 'Laguna Colombia', 'Parque Benito Juárez']],
+    [['Turismo Cozumel', 'https://turismo.cozumel.gob.mx/que-hacer/'], 'see', ['Isla de la Pasión']]
+  ]]
+]);
+const additionalArticles = new Map([['Riviera Maya', ['Playa del Carmen', 'Akumal']]]);
 const agent = 'TripPlannerCatalogue/1.0 (https://github.com/alvinmailvaganam/travel-guide)';
 const suggestions = {
   see: ['Culture', 'Beach', 'Nature', 'Wildlife'],
@@ -226,15 +246,12 @@ function matchingPlaces(wiki, osm, destination, existing, categoriesToImport = [
     if (!name || key.length < 5 || !inScope(item, categoriesToImport) || seen.has(key)) continue;
     seen.add(key);
     if (used.has(key)) { duplicate++; continue; }
-    const wikiLat = item.lat && Number(item.lat);
-    const wikiLng = item.long && Number(item.long);
-    if (!Number.isFinite(wikiLat) || !Number.isFinite(wikiLng)) { skipped++; continue; }
+    const coordinates = articlePoint(item);
+    if (!coordinates && !item.recommendation) { skipped++; continue; }
     const matches = (byName.get(key) ?? []).filter(row => {
       const { lat, lon } = row.center ?? row;
-      const northSouth = (lat - wikiLat) * 111195;
-      const eastWest = (lon - wikiLng) * 111195 * Math.cos(wikiLat * Math.PI / 180);
       return lat >= south && lat <= north && lon >= west && lon <= east &&
-        Math.hypot(northSouth, eastWest) <= 250 &&
+        (!coordinates || distance(lat, lon, coordinates) <= 250) &&
         placeTags(row.tags, item).some(kind => suggestions[item.section].includes(kind));
     });
     if (matches.length !== 1) { skipped++; continue; }
@@ -253,7 +270,7 @@ function matchingPlaces(wiki, osm, destination, existing, categoriesToImport = [
       name, desc, address, tags,
       point: [lat, lon], website: website(item.url || row.tags.website),
       source: 'https://www.openstreetmap.org/' + row.type + '/' + row.id,
-      recommendation, price: 'unknown', osm: false
+      recommendation: item.recommendation ?? recommendation, price: 'unknown', osm: false
     });
     used.add(key);
     categories[kind] = (categories[kind] ?? 0) + 1;
@@ -270,26 +287,53 @@ async function readSource(url, timeout = 14000) {
   return response.json();
 }
 
-async function fetchListings(destination, categoriesToImport = []) {
-  const params = new URLSearchParams({
-    action: 'parse', page: destination.article, prop: 'wikitext', format: 'json', formatversion: '2'
-  });
-  const wiki = await readSource(site + '/w/api.php?' + params);
-  if (typeof wiki.parse?.wikitext !== 'string') throw new Error('Travel guide could not be read');
-  const records = listings(wiki.parse.wikitext);
+function articlePoint(item) {
+  const lat = item.lat && Number(item.lat);
+  const lon = item.long && Number(item.long);
+  return Number.isFinite(lat) && Number.isFinite(lon) ? [lat, lon] : null;
+}
+
+function distance(lat, lon, [referenceLat, referenceLon]) {
+  const northSouth = (lat - referenceLat) * 111195;
+  const eastWest = (lon - referenceLon) * 111195 * Math.cos(referenceLat * Math.PI / 180);
+  return Math.hypot(northSouth, eastWest);
+}
+
+async function fetchListings(destination, categoriesToImport = [], existing = [], offset = 0) {
+  const pages = [destination.article, ...(additionalArticles.get(destination.article) ?? [])];
+  const articles = await Promise.allSettled(pages.map(async article => {
+    const params = new URLSearchParams({
+      action: 'parse', page: article, prop: 'wikitext', format: 'json', formatversion: '2', redirects: '1'
+    });
+    const wiki = await readSource(site + '/w/api.php?' + params, 10000);
+    if (typeof wiki.parse?.wikitext !== 'string') throw new Error('Travel guide could not be read');
+    const title = wiki.parse.title || article;
+    const recommendation = ['Wikivoyage', site + '/wiki/' + encodeURIComponent(title.replaceAll(' ', '_'))];
+    return listings(wiki.parse.wikitext).filter(articlePoint).map(item => ({ ...item, recommendation }));
+  }));
+  const curated = (researchedSources.get(destination.article) ?? [])
+    .flatMap(([recommendation, section, names]) => names.map(name => ({ name, section, recommendation })));
+  const records = [...curated, ...articles.flatMap(article => article.status === 'fulfilled' ? article.value : [])];
   const [west, south, east, north] = destination.bounds;
-  const known = new Set(destination.seed.map(normalize));
+  const known = new Set([...destination.seed, ...existing].map(normalize));
   const lookups = new Map();
+  const duplicates = new Set();
   for (const item of records) {
     const name = plain(item.name, 120);
     const key = normalize(name);
-    const lat = item.lat && Number(item.lat), lon = item.long && Number(item.long);
-    if (!name || known.has(key) || !inScope(item, categoriesToImport) ||
-        !Number.isFinite(lat) || !Number.isFinite(lon) ||
-        lat < south || lat > north || lon < west || lon > east) continue;
-    lookups.set(key, { name, lat, lon });
+    if (key.length < 5 || !inScope(item, categoriesToImport)) continue;
+    if (known.has(key)) { duplicates.add(key); continue; }
+    const coords = articlePoint(item);
+    if (coords && (coords[0] < south || coords[0] > north || coords[1] < west || coords[1] > east)) continue;
+    const current = lookups.get(key);
+    if (!current || coords && !articlePoint(current.item)) {
+      const [lat, lon] = coords ?? [(south + north) / 2, (west + east) / 2];
+      lookups.set(key, { item, name, lat, lon });
+    }
   }
-  const candidates = [...lookups.values()].slice(0, 18);
+  const pool = [...lookups.values()];
+  const start = offset < pool.length ? offset : 0;
+  const candidates = pool.slice(start, start + 12);
   const elements = new Map();
   let lookupFailures = 0;
   for (let i = 0; i < candidates.length; i += 2) {
@@ -319,7 +363,12 @@ async function fetchListings(destination, categoriesToImport = []) {
     }
   }
   if (lookupFailures && lookupFailures === candidates.length) throw new Error('Map checks did not respond');
-  return { wiki: records, osm: [...elements.values()], lookupFailures };
+  return {
+    wiki: candidates.map(candidate => candidate.item), osm: [...elements.values()], lookupFailures,
+    duplicates: duplicates.size, unscanned: Math.max(0, pool.length - start - candidates.length),
+    nextOffset: start + candidates.length < pool.length ? start + candidates.length : 0,
+    sourceFailures: articles.filter(article => article.status === 'rejected').length
+  };
 }
 
 module.exports = { destinations, fetchListings, importCategories, listings, matchingPlaces };
