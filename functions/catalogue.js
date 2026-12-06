@@ -257,14 +257,18 @@ async function fetchListings(destination) {
   }
   const candidates = [...lookups.values()].slice(0, 18);
   const elements = new Map();
-  for (let i = 0; i < candidates.length; i += 3) {
-    const responses = await Promise.all(candidates.slice(i, i + 3).map(async ({ name, lat, lon }) => {
+  let lookupFailures = 0;
+  for (let i = 0; i < candidates.length; i += 2) {
+    const responses = await Promise.allSettled(candidates.slice(i, i + 2).map(async ({ name, lat, lon }) => {
       const params = new URLSearchParams({ q: name, lat, lon, bbox: destination.bounds.join(','), limit: '6' });
       return readSource('https://photon.komoot.io/api/?' + params, 4500);
     }));
     for (const result of responses) {
-      if (!Array.isArray(result.features)) throw new Error('Incomplete map source');
-      for (const feature of result.features) {
+      if (result.status !== 'fulfilled' || !Array.isArray(result.value.features)) {
+        lookupFailures++;
+        continue;
+      }
+      for (const feature of result.value.features) {
         const detail = feature.properties ?? {};
         const type = { N: 'node', W: 'way', R: 'relation' }[detail.osm_type];
         const [lon, lat] = feature.geometry?.coordinates ?? [];
@@ -280,7 +284,8 @@ async function fetchListings(destination) {
       }
     }
   }
-  return { wiki: records, osm: [...elements.values()] };
+  if (lookupFailures && lookupFailures === candidates.length) throw new Error('Map checks did not respond');
+  return { wiki: records, osm: [...elements.values()], lookupFailures };
 }
 
 module.exports = { destinations, fetchListings, listings, matchingPlaces };
