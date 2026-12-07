@@ -446,10 +446,14 @@ async function lookupOsmMatches(candidates, destination, existing = [], categori
       lookups.set(key, { item, name, lat, lon });
     }
   }
-  const pool = [...lookups.values()].slice(0, 12);
+  const pool = [...lookups.values()].slice(0, 15);
   const { elements, lookupFailures } = await queryOsmElements(pool, destination.bounds, 3);
   if (lookupFailures && lookupFailures === pool.length) {
-    return { added: [], duplicates: duplicates.size, skipped: pool.length, lookupFailures, osmUnavailable: true, unscanned: Math.max(0, lookups.size - pool.length) };
+    return {
+      added: [], unmatchedItems: pool.map(p => p.item),
+      duplicates: duplicates.size, skipped: pool.length, lookupFailures,
+      osmUnavailable: true, unscanned: Math.max(0, lookups.size - pool.length)
+    };
   }
   const osm = [...elements.values()];
   const rows = [];
@@ -460,6 +464,7 @@ async function lookupOsmMatches(candidates, destination, existing = [], categori
     if (key) rows.push({ key, row });
   }
   const added = [];
+  const unmatchedItems = [];
   let skipped = 0;
   for (const { item, name } of pool) {
     const key = normalize(name);
@@ -474,20 +479,29 @@ async function lookupOsmMatches(candidates, destination, existing = [], categori
         (!coordinates || distance(lat, lon, coordinates) <= 250) &&
         placeTags(row.tags, item).some(kind => !allowedTags || allowedTags.includes(kind));
     }).map(entry => entry.row);
-    if (!matches.length) { skipped++; continue; }
+    if (!matches.length) {
+      skipped++;
+      unmatchedItems.push(item);
+      continue;
+    }
     const anchor = matches.find(r => normalize(r.tags?.name) === key) || matches[0];
     const allClose = matches.every(row => distance(row.lat, row.lon, [anchor.lat, anchor.lon]) <= 250);
-    if (!allClose) { skipped++; continue; }
+    if (!allClose) {
+      skipped++;
+      unmatchedItems.push(item);
+      continue;
+    }
     const row = anchor;
     const tags = placeTags(row.tags, item);
+    if (item.category && !tags.includes(item.category) && descriptors[item.category]) tags.unshift(item.category);
     const kind = categoriesToImport.length ? tags.find(tag => categoriesToImport.includes(tag)) : tags[0];
     if (!kind) { skipped++; continue; }
     const address = plain(item.address, 180) ||
       [plain(row.tags['addr:housenumber'], 15), plain(row.tags['addr:street'], 145)].filter(Boolean).join(' ');
     const cuisine = plain(row.tags.cuisine, 80).replaceAll(';', ', ').replaceAll('_', ' ');
     const dietNote = tags.includes('GlutenFree') ? ' Confirm ingredients and preparation with the venue.' : '';
-    const desc = descriptors[kind] + ' in the ' + destination.article + ' area' +
-      (cuisine ? ' serving ' + cuisine + ' cuisine.' : '.') + dietNote;
+    const desc = plain(item.desc, 220) || (descriptors[kind] + ' in the ' + destination.article + ' area' +
+      (cuisine ? ' serving ' + cuisine + ' cuisine.' : '.') + dietNote);
     added.push({
       name, desc, address, tags,
       point: [row.lat, row.lon], website: website(item.url || row.tags.website),
@@ -495,7 +509,7 @@ async function lookupOsmMatches(candidates, destination, existing = [], categori
       recommendation: item.recommendation, price: 'unknown', osm: false
     });
   }
-  return { added, duplicates: duplicates.size, skipped, lookupFailures, osmUnavailable: false, unscanned: Math.max(0, lookups.size - pool.length) };
+  return { added, unmatchedItems, duplicates: duplicates.size, skipped, lookupFailures, osmUnavailable: false, unscanned: Math.max(0, lookups.size - pool.length) };
 }
 
 function isPrivateIp(ip) {
@@ -585,7 +599,7 @@ function sectionForSchemaType(typeValue) {
   return 'see';
 }
 
-const SKIP_HEADING = /^(?:table of contents|related|more |read more|subscribe|sign up|newsletter|leave a comment|comments|share|about|contact|menu|privacy|cookie|faq|frequently asked|introduction|conclusion|getting there|where to stay|how to|best time|summary)/i;
+const SKIP_HEADING = /^(?:table of contents|related|more |read more|subscribe|sign up|newsletter|leave a comment|comments|share|about|contact|menu|privacy|cookie|faq|frequently asked|introduction|conclusion|getting there|where to stay|how to|best time|summary|consider |carry |for |what to |where to |when to |hit the |explore a |getting around|tips for |youtube$|instagram$|tiktok$|facebook$|pinterest$|twitter$|linkedin$|patreon$|breakfast$|lunch|dinner$)/i;
 
 function cleanCandidateName(raw) {
   let name = decodeHtml(raw)
@@ -594,7 +608,7 @@ function cleanCandidateName(raw) {
     .trim();
   if (name.includes(' - ')) name = name.split(' - ')[0].trim();
   if (name.includes(' — ')) name = name.split(' — ')[0].trim();
-  if (name.length < 3 || name.length > 80 || SKIP_HEADING.test(name)) return '';
+  if (name.length < 3 || name.length > 80 || SKIP_HEADING.test(name) || /:$/.test(name)) return '';
   if (name.split(/\s+/).length > 8 || /[?!]$/.test(name)) return '';
   return plain(name, 80);
 }
@@ -659,10 +673,10 @@ async function extractPlacesWithGemini(html, pageUrl, destination, geminiKey) {
   const host = new URL(pageUrl).hostname.replace(/^www\./, '');
   const stripped = decodeHtml(
     html.replace(/<(script|style|nav|header|footer|aside|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-  ).slice(0, 15000);
+  ).slice(0, 22000);
   if (stripped.length < 80) return null;
 
-  const prompt = `Extract up to 15 real physical venues (restaurants, cafes, bars, beaches, parks, attractions, shops) in ${destination.article} from this webpage text. Return ONLY a JSON array of objects with {"name":"exact venue name","section":"eat|see|do|drink|buy"}. Text:\n${stripped}`;
+  const prompt = `Extract up to 15 specific named physical venues (exact business names of restaurants, cafes, bars, beaches, cenotes, parks, attractions, shops) in or near ${destination.article} from this webpage text. Do NOT include section headings (like Breakfast, Lunch, What to Do), generic tips (like Carry cash, Hit the Beach), or social media names. Return ONLY a JSON array of objects with {"name":"exact venue name","category":"Food|Vegetarian|GlutenFree|Street|Nightlife|Nature|Culture|Beach|Shopping|Essentials","desc":"brief 1-sentence summary based only on the webpage"}. Text:\n${stripped}`;
   const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=' + encodeURIComponent(geminiKey);
   const response = await fetch(endpoint, {
     method: 'POST',
@@ -673,21 +687,68 @@ async function extractPlacesWithGemini(html, pageUrl, destination, geminiKey) {
     }),
     signal: AbortSignal.timeout(12000)
   });
-  if (!response.ok) return null;
+  if (!response.ok) {
+    console.warn('Gemini extraction returned non-OK', { status: response.status });
+    return null;
+  }
   const payload = await response.json();
   const rawJson = payload.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!rawJson) return null;
   const parsed = JSON.parse(rawJson);
   if (!Array.isArray(parsed)) return null;
   const recommendation = [host, pageUrl];
-  const validSections = new Set(['eat', 'see', 'do', 'drink', 'buy', 'go']);
+  const categoryToSection = {
+    Food: 'eat', Vegetarian: 'eat', GlutenFree: 'eat', Street: 'eat',
+    Nightlife: 'drink', Dive: 'drink', Clubs: 'drink',
+    Beach: 'see', Culture: 'see', Nature: 'see', Wildlife: 'see',
+    Shopping: 'buy', Bank: 'other', Pharmacy: 'other', Hospital: 'other', Essentials: 'other',
+    Transport: 'go', Rental: 'go'
+  };
   const out = [];
   for (const entry of parsed.slice(0, 15)) {
     const name = cleanCandidateName(entry?.name);
-    const section = validSections.has(entry?.section) ? entry.section : 'eat';
-    if (name) out.push({ name, section, recommendation });
+    const category = Object.hasOwn(categoryToSection, entry?.category) ? entry.category : 'Food';
+    const section = categoryToSection[category];
+    const desc = plain(entry?.desc, 220);
+    if (name) out.push({ name, section, category, desc, recommendation });
   }
   return out.length ? out : null;
+}
+
+function tagsFromPlacesType(primaryType, fallbackCategory) {
+  const t = String(primaryType ?? '').toLowerCase();
+  const tags = [];
+  if (fallbackCategory && Object.hasOwn(descriptors, fallbackCategory)) tags.push(fallbackCategory);
+  if (/vegan|vegetarian/.test(t) && !tags.includes('Vegetarian')) tags.push('Vegetarian');
+  if (/restaurant|cafe|coffee|bakery|ice_cream|meal|food/.test(t) && !tags.includes('Food')) tags.push('Food');
+  if (/night_club/.test(t) && !tags.includes('Clubs')) tags.push('Clubs', 'Nightlife');
+  else if (/bar|pub|cocktail|lounge/.test(t) && !tags.includes('Nightlife')) tags.push('Nightlife');
+  if (/beach/.test(t) && !tags.includes('Beach')) tags.push('Beach');
+  if (/park|nature|natural_feature/.test(t) && !tags.includes('Nature')) tags.push('Nature');
+  if (/museum|art_gallery|tourist_attraction|historical/.test(t) && !tags.includes('Culture')) tags.push('Culture');
+  if (/store|shop|market|mall/.test(t) && !tags.includes('Shopping')) tags.push('Shopping');
+  if (/pharmacy|drugstore/.test(t) && !tags.includes('Pharmacy')) tags.push('Pharmacy');
+  if (!tags.length) tags.push('Essentials');
+  if (tags.includes('Vegetarian') && !tags.includes('Food')) tags.push('Food');
+  return [...new Set(tags)];
+}
+
+function buildPlacesFallbackEntry(item, placesResult, destination) {
+  const tags = tagsFromPlacesType(placesResult.primaryType, item.category);
+  const kind = tags[0];
+  return {
+    name: item.name,
+    desc: plain(item.desc, 220) || (descriptors[kind] + ' in the ' + destination.article + ' area.'),
+    address: plain(item.address, 180) || '',
+    tags,
+    point: null,
+    website: website(item.url),
+    source: 'https://www.google.com/maps/place/?q=place_id:' + encodeURIComponent(placesResult.placeId),
+    recommendation: item.recommendation,
+    price: 'unknown',
+    osm: false,
+    verifiedOpen: true
+  };
 }
 
 async function verifyWithGooglePlaces(place, destination, placesKey) {
@@ -699,7 +760,7 @@ async function verifyWithGooglePlaces(place, destination, placesKey) {
     headers: {
       'Content-Type': 'application/json',
       'X-Goog-Api-Key': placesKey,
-      'X-Goog-FieldMask': 'places.businessStatus,places.displayName,places.location'
+      'X-Goog-FieldMask': 'places.id,places.businessStatus,places.displayName,places.location,places.primaryType'
     },
     body: JSON.stringify({
       textQuery: query,
@@ -721,10 +782,16 @@ async function verifyWithGooglePlaces(place, destination, placesKey) {
     const lat = hit.location?.latitude;
     const lon = hit.location?.longitude;
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
-    if (distance(lat, lon, place.point) > 1500) continue;
+    if (place.point) {
+      if (distance(lat, lon, place.point) > 1500) continue;
+    } else if (lat < south || lat > north || lon < west || lon > east) {
+      continue;
+    }
     const hitKey = normalize(hit.displayName?.text);
     if (!hitKey || (!hitKey.includes(targetKey) && !targetKey.includes(hitKey) && hits.length > 1)) continue;
-    if (hit.businessStatus === 'OPERATIONAL') return { status: 'operational' };
+    if (hit.businessStatus === 'OPERATIONAL') {
+      return { status: 'operational', placeId: hit.id || normalize(place.name), primaryType: hit.primaryType || '' };
+    }
     if (hit.businessStatus === 'CLOSED_PERMANENTLY' || hit.businessStatus === 'CLOSED_TEMPORARILY') {
       return { status: 'closed' };
     }
@@ -791,5 +858,6 @@ module.exports = {
   lookupOsmMatches,
   verifyWithGooglePlaces,
   resolveDestination,
-  cleanPublicDestination
+  cleanPublicDestination,
+  buildPlacesFallbackEntry
 };

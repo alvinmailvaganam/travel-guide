@@ -125,7 +125,8 @@ test('URL scraper extracts places safely, blocks private IPs, and resolves custo
   const {
     assertPublicUrl,
     extractPlacesFromHtml,
-    resolveDestination
+    resolveDestination,
+    buildPlacesFallbackEntry
   } = require(path.join(root, 'functions', 'catalogue.js'));
 
   await assert.rejects(() => assertPublicUrl('http://127.0.0.1/test'));
@@ -160,4 +161,12 @@ test('URL scraper extracts places safely, blocks private IPs, and resolves custo
   assert.match(read('cloud-sync.js'), /publishedDestinations/);
   assert.match(read('functions/index.js'), /action === 'importUrl'/);
   assert.match(read('functions/index.js'), /action === 'publishDestination'/);
+  const fallback = buildPlacesFallbackEntry(
+    { name: 'Matcha Mama', category: 'Vegetarian', desc: 'Smoothie bowls.', recommendation: ['example.com', 'https://example.com'] },
+    { placeId: 'ChIJtest', primaryType: 'cafe' },
+    { article: 'Tulum' }
+  );
+  assert.equal(fallback.verifiedOpen, true);
+  assert.ok(fallback.tags.includes('Vegetarian') && fallback.tags.includes('Food'));
+  assert.match(fallback.source, /place_id:ChIJtest/);
 });

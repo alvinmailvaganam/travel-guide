@@ -15,7 +15,8 @@ const {
   lookupOsmMatches,
   verifyWithGooglePlaces,
   resolveDestination,
-  cleanPublicDestination
+  cleanPublicDestination,
+  buildPlacesFallbackEntry
 } = require('./catalogue');
 
 initializeApp();
@@ -214,10 +215,10 @@ async function importUrlCatalogue(request) {
   }
 
   const osmResult = await lookupOsmMatches(extracted, destination, existing.map(p => p.name), categories);
-  if (osmResult.osmUnavailable) {
+  const placesKey = placesSecret.value() || process.env.TRIP_PLACES_SERVER_KEY || '';
+  if (osmResult.osmUnavailable && !placesKey) {
     throw new HttpsError('unavailable', 'OpenStreetMap lookup did not respond. Please try again in a moment.');
   }
-  const placesKey = placesSecret.value() || process.env.TRIP_PLACES_SERVER_KEY || '';
   const verified = [];
   let closedSkipped = 0;
   let placesUnverified = 0;
@@ -242,8 +243,33 @@ async function importUrlCatalogue(request) {
       } else {
         placesUnverified++;
       }
-    } catch {
+    } catch (error) {
+      console.warn('Google Places check failed', { place: place.name, message: error.message });
       placesUnverified++;
+    }
+  }
+
+  if (placesKey && !quotaHit && Array.isArray(osmResult.unmatchedItems)) {
+    for (const item of osmResult.unmatchedItems) {
+      if (verified.length >= 15) break;
+      const allowed = await consumeQuota('search', 1);
+      if (!allowed) {
+        quotaHit = true;
+        break;
+      }
+      try {
+        const check = await verifyWithGooglePlaces(item, destination, placesKey);
+        if (check.status === 'operational') {
+          verified.push(buildPlacesFallbackEntry(item, check, destination));
+        } else if (check.status === 'closed') {
+          closedSkipped++;
+        } else {
+          placesUnverified++;
+        }
+      } catch (error) {
+        console.warn('Google Places fallback failed', { place: item.name, message: error.message });
+        placesUnverified++;
+      }
     }
   }
 
@@ -252,11 +278,13 @@ async function importUrlCatalogue(request) {
     const snap = await tx.get(published);
     const current = snap.data()?.places ?? [];
     const known = new Set(current.map(p => p.source));
+    const knownNames = new Set(current.map(p => String(p.name || '').toLowerCase()));
     const toAdd = [];
     for (const place of verified) {
-      if (known.has(place.source)) continue;
+      if (known.has(place.source) || knownNames.has(place.name.toLowerCase())) continue;
       if (current.length + toAdd.length >= 250) break;
       known.add(place.source);
+      knownNames.add(place.name.toLowerCase());
       toAdd.push(place);
     }
     if (toAdd.length) {
@@ -273,7 +301,7 @@ async function importUrlCatalogue(request) {
     imported: saved,
     candidates: extracted.length,
     duplicates: osmResult.duplicates,
-    skipped: osmResult.skipped + placesUnverified,
+    skipped: placesKey ? placesUnverified : (osmResult.skipped + placesUnverified),
     closedSkipped,
     placesVerified: placesKey ? verified.length : 0,
     placesConfigured: Boolean(placesKey),
