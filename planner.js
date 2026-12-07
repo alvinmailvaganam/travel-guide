@@ -403,7 +403,8 @@ async function importFromUrl(event){
    await loadCatalogue(true,destination);
   }
  }catch(error){
-  catalogueStatus(error.message?error.message.replace(/\s*\[\d{3}\]$/,''):'Could not scan that website URL.');
+  const msg=String(error?.message||'').replace(/\s*\[\d{3}\]$/,'');
+  catalogueStatus(!msg||msg==='internal'?'Could not scan that website URL. Try again or pick another article link.':msg);
  }finally{
   button.textContent='Scan & Save';
   button.disabled=false;

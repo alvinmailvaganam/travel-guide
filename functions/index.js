@@ -214,6 +214,9 @@ async function importUrlCatalogue(request) {
   }
 
   const osmResult = await lookupOsmMatches(extracted, destination, existing.map(p => p.name), categories);
+  if (osmResult.osmUnavailable) {
+    throw new HttpsError('unavailable', 'OpenStreetMap lookup did not respond. Please try again in a moment.');
+  }
   const placesKey = placesSecret.value() || process.env.TRIP_PLACES_SERVER_KEY || '';
   const verified = [];
   let closedSkipped = 0;

@@ -142,6 +142,7 @@ const descriptors = {
 const importCategories = new Set(Object.keys(descriptors));
 
 function inScope(item, categories) {
+  if (item.section === 'any') return true;
   return Object.hasOwn(suggestions, item.section) &&
     (!categories.length || suggestions[item.section].some(kind => categories.includes(kind)));
 }
@@ -374,6 +375,41 @@ async function fetchListings(destination, categoriesToImport = [], existing = []
   };
 }
 
+async function searchNominatim(name, bounds) {
+  const [west, south, east, north] = bounds;
+  const params = new URLSearchParams({
+    q: name,
+    format: 'jsonv2',
+    addressdetails: '1',
+    viewbox: `${west},${north},${east},${south}`,
+    bounded: '1',
+    limit: '5'
+  });
+  const rows = await readSource('https://nominatim.openstreetmap.org/search?' + params, 6500);
+  if (!Array.isArray(rows)) return [];
+  const features = [];
+  for (const row of rows) {
+    const lat = Number(row.lat), lon = Number(row.lon);
+    const type = { node: 'N', way: 'W', relation: 'R' }[row.osm_type];
+    const osmId = Number(row.osm_id);
+    if (!type || !Number.isSafeInteger(osmId) || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    const addr = row.address ?? {};
+    features.push({
+      properties: {
+        osm_type: type,
+        osm_id: osmId,
+        osm_key: row.category || 'amenity',
+        osm_value: row.type || 'yes',
+        name: row.name || String(row.display_name || '').split(',')[0].trim(),
+        street: addr.road || '',
+        housenumber: addr.house_number || ''
+      },
+      geometry: { coordinates: [lon, lat] }
+    });
+  }
+  return features;
+}
+
 async function lookupOsmMatches(candidates, destination, existing = [], categoriesToImport = []) {
   const [west, south, east, north] = destination.bounds;
   const known = new Set([...(destination.seed ?? []), ...existing].map(normalize));
@@ -395,17 +431,30 @@ async function lookupOsmMatches(candidates, destination, existing = [], categori
   const pool = [...lookups.values()].slice(0, 12);
   const elements = new Map();
   let lookupFailures = 0;
-  for (let i = 0; i < pool.length; i += 2) {
-    const responses = await Promise.allSettled(pool.slice(i, i + 2).map(async ({ name, lat, lon }) => {
-      const params = new URLSearchParams({ q: name, lat, lon, bbox: destination.bounds.join(','), limit: '6' });
-      return readSource('https://photon.komoot.io/api/?' + params, 4500);
+  let photonDown = false;
+  for (let i = 0; i < pool.length; ) {
+    const slice = pool.slice(i, i + (photonDown ? 1 : 2));
+    i += slice.length;
+    const responses = await Promise.allSettled(slice.map(async ({ name, lat, lon }) => {
+      if (!photonDown) {
+        try {
+          const params = new URLSearchParams({ q: name, lat, lon, bbox: destination.bounds.join(','), limit: '6' });
+          const res = await readSource('https://photon.komoot.io/api/?' + params, 5500);
+          if (Array.isArray(res.features) && res.features.length) return res.features;
+        } catch (error) {
+          photonDown = true;
+          console.warn('Photon lookup failed, switching to Nominatim', { message: error.message });
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 350));
+      return searchNominatim(name, destination.bounds);
     }));
     for (const result of responses) {
-      if (result.status !== 'fulfilled' || !Array.isArray(result.value.features)) {
+      if (result.status !== 'fulfilled' || !Array.isArray(result.value)) {
         lookupFailures++;
         continue;
       }
-      for (const feature of result.value.features) {
+      for (const feature of result.value) {
         const detail = feature.properties ?? {};
         const type = { N: 'node', W: 'way', R: 'relation' }[detail.osm_type];
         const [lon, lat] = feature.geometry?.coordinates ?? [];
@@ -421,32 +470,35 @@ async function lookupOsmMatches(candidates, destination, existing = [], categori
       }
     }
   }
-  if (lookupFailures && lookupFailures === pool.length) throw new Error('Map checks did not respond');
+  if (lookupFailures && lookupFailures === pool.length) {
+    return { added: [], duplicates: duplicates.size, skipped: pool.length, lookupFailures, osmUnavailable: true, unscanned: Math.max(0, lookups.size - pool.length) };
+  }
   const osm = [...elements.values()];
-  const byName = new Map();
+  const rows = [];
   for (const row of osm) {
     if (row.tags?.disused === 'yes' || row.tags?.abandoned === 'yes' ||
         row.tags?.opening_hours === 'closed' || row.tags?.['demolished:building']) continue;
     const key = normalize(row.tags?.name);
-    if (!key) continue;
-    const group = byName.get(key) ?? [];
-    group.push(row);
-    byName.set(key, group);
+    if (key) rows.push({ key, row });
   }
   const added = [];
   let skipped = 0;
   for (const { item, name } of pool) {
     const key = normalize(name);
     const coordinates = articlePoint(item);
-    const matches = (byName.get(key) ?? []).filter(row => {
+    const allowedTags = item.section === 'any' ? null : suggestions[item.section];
+    const matches = rows.filter(({ key: osmKey, row }) => {
+      if (osmKey !== key && !(osmKey.length >= 4 && key.length >= 4 && (osmKey.includes(key) || key.includes(osmKey)))) {
+        return false;
+      }
       const { lat, lon } = row.center ?? row;
       return lat >= south && lat <= north && lon >= west && lon <= east &&
         (!coordinates || distance(lat, lon, coordinates) <= 250) &&
-        placeTags(row.tags, item).some(kind => suggestions[item.section].includes(kind));
-    });
+        placeTags(row.tags, item).some(kind => !allowedTags || allowedTags.includes(kind));
+    }).map(entry => entry.row);
     if (!matches.length) { skipped++; continue; }
-    const anchor = matches[0];
-    const allClose = matches.every(row => distance(row.lat, row.lon, [anchor.lat, anchor.lon]) <= 150);
+    const anchor = matches.find(r => normalize(r.tags?.name) === key) || matches[0];
+    const allClose = matches.every(row => distance(row.lat, row.lon, [anchor.lat, anchor.lon]) <= 250);
     if (!allClose) { skipped++; continue; }
     const row = anchor;
     const tags = placeTags(row.tags, item);
@@ -465,7 +517,7 @@ async function lookupOsmMatches(candidates, destination, existing = [], categori
       recommendation: item.recommendation, price: 'unknown', osm: false
     });
   }
-  return { added, duplicates: duplicates.size, skipped, lookupFailures, unscanned: Math.max(0, lookups.size - pool.length) };
+  return { added, duplicates: duplicates.size, skipped, lookupFailures, osmUnavailable: false, unscanned: Math.max(0, lookups.size - pool.length) };
 }
 
 function isPrivateIp(ip) {
@@ -615,11 +667,11 @@ function extractPlacesFromHtml(html, pageUrl) {
 
   for (const match of body.matchAll(/<h[2-4]\b[^>]*>([\s\S]*?)<\/h[2-4]>/gi)) {
     if (candidates.length >= 30) break;
-    push(match[1], 'eat');
+    push(match[1], 'any');
   }
   for (const match of body.matchAll(/<li\b[^>]*>\s*(?:<(?:strong|b|a)\b[^>]*>([\s\S]*?)<\/(?:strong|b|a)>)/gi)) {
     if (candidates.length >= 30) break;
-    push(match[1], 'eat');
+    push(match[1], 'any');
   }
   return candidates.slice(0, 24);
 }
