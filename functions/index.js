@@ -22,6 +22,7 @@ initializeApp();
 const db = getFirestore();
 const browserKey = defineSecret('TRIP_MAPS_BROWSER_KEY');
 const placesSecret = defineSecret('TRIP_PLACES_SERVER_KEY');
+const geminiSecret = defineSecret('TRIP_GEMINI_API_KEY');
 async function requireAccess(auth, tripId, tx) {
   const token = auth?.token;
   if (token?.email_verified !== true || typeof token.email !== 'string') {
@@ -195,7 +196,7 @@ async function importUrlCatalogue(request) {
 
   let extracted = null;
   let usedAi = false;
-  const geminiKey = process.env.TRIP_GEMINI_API_KEY || '';
+  const geminiKey = geminiSecret.value() || process.env.TRIP_GEMINI_API_KEY || '';
   if (geminiKey && await consumeQuota('ai', 1)) {
     try {
       extracted = await extractPlacesWithGemini(page.html, page.url, destination, geminiKey);
@@ -293,7 +294,7 @@ async function publishDestination(request) {
 exports.tripMaps = onCall({
   region: 'northamerica-northeast1',
   cors: ['https://alvinmailvaganam.github.io'],
-  secrets: [browserKey, placesSecret],
+  secrets: [browserKey, placesSecret, geminiSecret],
   maxInstances: 2,
   timeoutSeconds: 50
 }, async request => {
