@@ -386,12 +386,11 @@ async function importFromUrl(event){
  const form=$('catalogue-url-form'),input=$('catalogue-url'),button=$('catalogue-url-import');
  if(!isAdmin()||!form||!input.reportValidity()||button.disabled)return;
  const destination=current,url=input.value.trim();
- const scope=[...categories].filter(tag=>tag!=='Saved'&&tag!=='Visited');
  button.disabled=true;
  button.textContent='Scanning…';
  catalogueStatus('Scanning '+url+' for '+destination.name+'…');
  try{
-  const payload={action:'importUrl',destinationId:destination.id,url,categories:scope};
+  const payload={action:'importUrl',destinationId:destination.id,url,categories:[]};
   if(!canImportCatalogue(destination))payload.customDestination={id:destination.id,name:destination.name,region:destination.region||'',tag:destination.tag||'',description:destination.description||'',country:destination.country||'',countryCode:destination.countryCode||'',timezone:destination.timezone||'',color:destination.color||'#386f91',center:destination.center,bounds:destination.bounds};
   const result=await window.tripCloud.mapsRequest(payload);
   if(current.id!==destination.id||!isAdmin())return;
