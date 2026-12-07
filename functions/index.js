@@ -130,6 +130,17 @@ async function publishCatalogue(request) {
   });
 }
 
+async function checkInvite(request) {
+  const raw = request.data?.email;
+  if (typeof raw !== 'string') throw new HttpsError('invalid-argument', 'Enter a valid email address.');
+  const email = raw.trim().toLowerCase();
+  if (!email || email.length > 254 || email.includes('/') || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new HttpsError('invalid-argument', 'Enter a valid email address.');
+  }
+  const snap = await db.collection('mailboxes').doc(email).collection('invitations').limit(1).get();
+  return { invited: !snap.empty };
+}
+
 exports.tripMaps = onCall({
   region: 'northamerica-northeast1',
   cors: ['https://alvinmailvaganam.github.io'],
@@ -138,6 +149,7 @@ exports.tripMaps = onCall({
   timeoutSeconds: 50
 }, async request => {
   const { action, tripId } = request.data ?? {};
+  if (action === 'checkInvite') return checkInvite(request);
   if (action === 'importCatalogue') return importCatalogue(request);
   if (action === 'publishCatalogue') return publishCatalogue(request);
   if (action !== 'map') throw new HttpsError('invalid-argument', 'Choose a map action.');

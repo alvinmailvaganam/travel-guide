@@ -57,13 +57,16 @@ test('service worker CORE files exist and cover local assets in index.html', () 
   }
 });
 
-test('cloud-sync uses local persistence and invite copy UI exists', () => {
+test('cloud-sync uses local persistence, invite copy UI, and backend invite check', () => {
   const sync = read('cloud-sync.js');
+  const fn = read('functions/index.js');
   const html = read('index.html');
   assert.match(sync, /browserLocalPersistence/);
   assert.doesNotMatch(sync, /browserSessionPersistence/);
   assert.match(html, /id="cloud-copy-invite"/);
   assert.match(sync, /cloud-copy-invite/);
+  assert.match(sync, /action:\s*'checkInvite'/);
+  assert.match(fn, /action === 'checkInvite'/);
 });
 
 test('firestore.rules enforces default deny and covers catalogue destinations', () => {

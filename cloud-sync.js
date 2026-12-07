@@ -224,6 +224,11 @@ $('email-form').onsubmit=async event=>{
      emailInput.value='';
      await authChanged(result.user);
    }else{
+     const invite=await C.mapsRequest({action:'checkInvite',email});
+     if(!invite?.invited){
+       status('No invitation was found for that email address.');
+       return;
+     }
      const url=new URL('./',location.href).href;
      await sdk.sendSignInLinkToEmail(auth,email,{url,handleCodeInApp:true});
      status('Check your inbox for the sign-in link. Use the same email address when you open it.');
