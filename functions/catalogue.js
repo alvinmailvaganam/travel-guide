@@ -338,24 +338,48 @@ async function fetchListings(destination, categoriesToImport = [], existing = []
   const pool = [...lookups.values()];
   const start = offset < pool.length ? offset : 0;
   const candidates = pool.slice(start, start + 12);
+  const { elements, lookupFailures } = await queryOsmElements(candidates, destination.bounds, 5);
+  if (lookupFailures && lookupFailures === candidates.length) throw new Error('Map checks did not respond');
+  return {
+    wiki: candidates.map(candidate => candidate.item), osm: [...elements.values()], lookupFailures,
+    duplicates: duplicates.size, unscanned: Math.max(0, pool.length - start - candidates.length),
+    nextOffset: start + candidates.length < pool.length ? start + candidates.length : 0,
+    sourceFailures: articles.filter(article => article.status === 'rejected').length
+  };
+}
+
+async function queryOsmElements(pool, bounds, minNameLength = 3) {
   const elements = new Map();
   let lookupFailures = 0;
-  for (let i = 0; i < candidates.length; i += 2) {
-    const responses = await Promise.allSettled(candidates.slice(i, i + 2).map(async ({ name, lat, lon }) => {
-      const params = new URLSearchParams({ q: name, lat, lon, bbox: destination.bounds.join(','), limit: '6' });
-      return readSource('https://photon.komoot.io/api/?' + params, 4500);
+  let photonDown = false;
+  for (let i = 0; i < pool.length; ) {
+    const slice = pool.slice(i, i + (photonDown ? 1 : 2));
+    i += slice.length;
+    const responses = await Promise.allSettled(slice.map(async ({ name, lat, lon }) => {
+      if (!photonDown) {
+        try {
+          const params = new URLSearchParams({ q: name, lat, lon, bbox: bounds.join(','), limit: '6' });
+          const res = await readSource('https://photon.komoot.io/api/?' + params, 5500);
+          if (Array.isArray(res.features) && res.features.length) return res.features;
+        } catch (error) {
+          photonDown = true;
+          console.warn('Photon lookup failed, switching to Nominatim', { message: error.message });
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 350));
+      return searchNominatim(name, bounds);
     }));
     for (const result of responses) {
-      if (result.status !== 'fulfilled' || !Array.isArray(result.value.features)) {
+      if (result.status !== 'fulfilled' || !Array.isArray(result.value)) {
         lookupFailures++;
         continue;
       }
-      for (const feature of result.value.features) {
+      for (const feature of result.value) {
         const detail = feature.properties ?? {};
         const type = { N: 'node', W: 'way', R: 'relation' }[detail.osm_type];
         const [lon, lat] = feature.geometry?.coordinates ?? [];
         if (!type || !Number.isSafeInteger(detail.osm_id) || !detail.osm_key ||
-            normalize(detail.name).length < 5 || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+            normalize(detail.name).length < minNameLength || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
         elements.set(type + '/' + detail.osm_id, {
           type, id: detail.osm_id, lat, lon,
           tags: {
@@ -366,13 +390,7 @@ async function fetchListings(destination, categoriesToImport = [], existing = []
       }
     }
   }
-  if (lookupFailures && lookupFailures === candidates.length) throw new Error('Map checks did not respond');
-  return {
-    wiki: candidates.map(candidate => candidate.item), osm: [...elements.values()], lookupFailures,
-    duplicates: duplicates.size, unscanned: Math.max(0, pool.length - start - candidates.length),
-    nextOffset: start + candidates.length < pool.length ? start + candidates.length : 0,
-    sourceFailures: articles.filter(article => article.status === 'rejected').length
-  };
+  return { elements, lookupFailures };
 }
 
 async function searchNominatim(name, bounds) {
@@ -429,47 +447,7 @@ async function lookupOsmMatches(candidates, destination, existing = [], categori
     }
   }
   const pool = [...lookups.values()].slice(0, 12);
-  const elements = new Map();
-  let lookupFailures = 0;
-  let photonDown = false;
-  for (let i = 0; i < pool.length; ) {
-    const slice = pool.slice(i, i + (photonDown ? 1 : 2));
-    i += slice.length;
-    const responses = await Promise.allSettled(slice.map(async ({ name, lat, lon }) => {
-      if (!photonDown) {
-        try {
-          const params = new URLSearchParams({ q: name, lat, lon, bbox: destination.bounds.join(','), limit: '6' });
-          const res = await readSource('https://photon.komoot.io/api/?' + params, 5500);
-          if (Array.isArray(res.features) && res.features.length) return res.features;
-        } catch (error) {
-          photonDown = true;
-          console.warn('Photon lookup failed, switching to Nominatim', { message: error.message });
-        }
-      }
-      await new Promise(resolve => setTimeout(resolve, 350));
-      return searchNominatim(name, destination.bounds);
-    }));
-    for (const result of responses) {
-      if (result.status !== 'fulfilled' || !Array.isArray(result.value)) {
-        lookupFailures++;
-        continue;
-      }
-      for (const feature of result.value) {
-        const detail = feature.properties ?? {};
-        const type = { N: 'node', W: 'way', R: 'relation' }[detail.osm_type];
-        const [lon, lat] = feature.geometry?.coordinates ?? [];
-        if (!type || !Number.isSafeInteger(detail.osm_id) || !detail.osm_key ||
-            normalize(detail.name).length < 3 || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
-        elements.set(type + '/' + detail.osm_id, {
-          type, id: detail.osm_id, lat, lon,
-          tags: {
-            name: detail.name, [detail.osm_key]: detail.osm_value,
-            'addr:street': detail.street, 'addr:housenumber': detail.housenumber
-          }
-        });
-      }
-    }
-  }
+  const { elements, lookupFailures } = await queryOsmElements(pool, destination.bounds, 3);
   if (lookupFailures && lookupFailures === pool.length) {
     return { added: [], duplicates: duplicates.size, skipped: pool.length, lookupFailures, osmUnavailable: true, unscanned: Math.max(0, lookups.size - pool.length) };
   }

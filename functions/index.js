@@ -93,9 +93,9 @@ async function importCatalogue(request) {
     const [previous, snapshot] = await tx.getAll(attempt, published);
     const last = previous.data() ?? {};
     const startedAt = Date.now();
-    if (startedAt - (last.startedAt ?? 0) < 3600000) {
+    if (startedAt - (last.startedAt ?? 0) < 60000) {
       if (last.scope === scope && last.report?.candidates.length) return { report: last.report };
-      throw new HttpsError('resource-exhausted', 'Try again in an hour. This keeps requests to the public map service occasional.');
+      throw new HttpsError('resource-exhausted', 'Try again in a minute. This keeps requests to the public map service occasional.');
     }
     const existing = snapshot.data()?.places ?? [];
     const offset = last.scope === scope ? last.nextOffset ?? 0 : 0;
