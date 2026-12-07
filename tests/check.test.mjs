@@ -156,5 +156,8 @@ test('URL scraper extracts places safely, blocks private IPs, and resolves custo
 
   assert.match(read('index.html'), /id="catalogue-url-form"/);
   assert.match(read('planner.js'), /action:'importUrl'/);
+  assert.match(read('planner.js'), /loadPublicDestinations/);
+  assert.match(read('cloud-sync.js'), /publishedDestinations/);
   assert.match(read('functions/index.js'), /action === 'importUrl'/);
+  assert.match(read('functions/index.js'), /action === 'publishDestination'/);
 });

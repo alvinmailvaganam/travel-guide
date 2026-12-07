@@ -17,6 +17,14 @@ const dist=(a,b)=>{const r=Math.PI/180,dLat=(b[0]-a[0])*r,dLon=(b[1]-a[1])*r;con
 function curatedTags(p){const name=norm(p[1]),desc=norm(p[2]),c=p[0],tags=[c];if(c==='Vegetarian')tags.push('Food');if(c==='Food'&&/taco|taquer|street food|food truck|antojito/.test(name+' '+desc))tags.push('Street');if(c==='Nature'&&/wildlife|turtle|lagoon|biosphere|reserve/.test(name+' '+desc))tags.push('Wildlife');if(c==='Essentials'){if(/bank|atm|banamex/.test(name))tags.push('Bank');if(/rental/.test(name))tags.push('Rental');if(/supermarket/.test(desc))tags.push('Shopping');if(/ado|ferry|terminal/.test(name))tags.push('Transport')}if(c==='Food'&&/mercado/.test(name))tags.push('Shopping');return tags}
 const builtin=DESTINATIONS.map(d=>{const bounds=d.bbox.split(',').map(Number),center=[(bounds[1]+bounds[3])/2,(bounds[0]+bounds[2])/2];return {id:d.id,name:d.name,updated:d.updated,region:d.region,tag:d.tag,description:d.intro,color:d.color,bounds,center,country:'Mexico',countryCode:'MX',timezone:'America/Cancun',places:d.places.map(p=>{const co=PLACE_COORDS[p[1]];return {name:p[1],desc:p[2],address:p[4]||'',recommendation:p[5],tags:curatedTags(p),point:goodPoint(co)?co.slice(0,2):null,source:co?.[2]||'',website:safeUrl(p[3]),price:'unknown',hours:'',osm:false}})}});
 let localCities=read('tp-cities-v4',[]);if(!Array.isArray(localCities))localCities=[];localCities=localCities.filter(d=>d&&typeof d.id==='string'&&typeof d.name==='string'&&goodPoint(d.center)&&Array.isArray(d.bounds)&&d.bounds.length===4&&d.bounds.every(Number.isFinite)).map(d=>({...d,places:[]}));
+let publicCities=[];
+function rebuildDestinations(){
+ const byId=new Map();
+ for(const d of builtin)byId.set(d.id,d);
+ for(const d of publicCities)if(!byId.has(d.id))byId.set(d.id,d);
+ if(isAdmin())for(const d of localCities)if(!byId.has(d.id))byId.set(d.id,d);
+ destinations=[...byId.values()];
+}
 let destinations=[...builtin],current=destinations[0],categories=new Set(),selected=null,visible=[],map=null,layer=null,referenceLayer=null,markers=new Map(),mapMode='normal',gps=null,tab='explore';
 let favourites=read('btm-favourites',[]);if(!Array.isArray(favourites))favourites=[];
 let visited=read('tp-visited-v4',[]);if(!Array.isArray(visited))visited=[];
@@ -270,7 +278,18 @@ function loadCatalogue(force=false,destination=current){
  return task;
 }
 function loadCatalogueDates(){
- for(const destination of builtin)loadCatalogue(false,destination);
+ for(const destination of destinations)loadCatalogue(false,destination);
+}
+async function loadPublicDestinations(){
+ const cloud=window.tripCloud;
+ if(!cloud?.readDestinations)return;
+ try{
+  const list=await cloud.readDestinations();
+  publicCities=(Array.isArray(list)?list:[]).filter(d=>d&&typeof d.id==='string'&&typeof d.name==='string'&&goodPoint(d.center)&&Array.isArray(d.bounds)&&d.bounds.length===4&&d.bounds.every(Number.isFinite)).map(d=>({...d,places:[]}));
+  rebuildDestinations();
+  destRender();
+  for(const d of publicCities)loadCatalogue(false,d);
+ }catch{}
 }
 
 function catalogueStatus(text){
@@ -373,7 +392,7 @@ async function importFromUrl(event){
  catalogueStatus('Scanning '+url+' for '+destination.name+'…');
  try{
   const payload={action:'importUrl',destinationId:destination.id,url,categories:scope};
-  if(!canImportCatalogue(destination))payload.customDestination={id:destination.id,name:destination.name,country:destination.country||'',bounds:destination.bounds};
+  if(!canImportCatalogue(destination))payload.customDestination={id:destination.id,name:destination.name,region:destination.region||'',tag:destination.tag||'',description:destination.description||'',country:destination.country||'',countryCode:destination.countryCode||'',timezone:destination.timezone||'',color:destination.color||'#386f91',center:destination.center,bounds:destination.bounds};
   const result=await window.tripCloud.mapsRequest(payload);
   if(current.id!==destination.id||!isAdmin())return;
   const note=result.placesConfigured?'':' (OSM matched; add Google Places server key for open/closed check)';
@@ -390,7 +409,7 @@ async function importFromUrl(event){
   button.disabled=false;
  }
 }
-async function citySearch(e){e.preventDefault();if(!isAdmin())return;const q=$('city-query').value.trim(),r=$('city-results');if(q.length<2)return;r.replaceChildren(node('p','Searching cities…','muted'));try{const data=await jsonFetch('https://geocoding-api.open-meteo.com/v1/search?name='+encodeURIComponent(q)+'&count=8&language=en&format=json',{},15000);r.replaceChildren();if(!data.results?.length){r.append(node('p','No matches. Try a city name rather than a full street address.','muted'));return}for(const x of data.results){if(!goodPoint([x.latitude,x.longitude]))continue;const label=[x.name,x.admin1,x.country].filter(Boolean).join(', ');r.append(button(label,()=>{let d=destinations.find(a=>a.id==='city-'+x.id||norm(a.name)===norm(x.name)&&a.countryCode===x.country_code);if(!d){d={id:'city-'+x.id,name:x.name,region:[x.admin1,x.country].filter(Boolean).join(' · '),tag:'Custom destination',description:'Explore '+x.name+' using map discovery, local guides and travel tools.',country:x.country||'',countryCode:x.country_code||'',timezone:x.timezone||'',color:'#386f91',center:[x.latitude,x.longitude],bounds:bboxOf(x.latitude,x.longitude,12),places:[]};destinations.push(d);if(!isAdmin())return;localCities.push(d);write('tp-cities-v4',localCities.map(({places,...rest})=>rest))}switchDest(d);$('add-panel').hidden=true;r.replaceChildren();setTab('explore');if(map)map.setView(d.center,13)},'result-btn'))}}catch{r.replaceChildren(node('p','City search unavailable. Try again when connected.','notice'))}}
+async function citySearch(e){e.preventDefault();if(!isAdmin())return;const q=$('city-query').value.trim(),r=$('city-results');if(q.length<2)return;r.replaceChildren(node('p','Searching cities…','muted'));try{const data=await jsonFetch('https://geocoding-api.open-meteo.com/v1/search?name='+encodeURIComponent(q)+'&count=8&language=en&format=json',{},15000);r.replaceChildren();if(!data.results?.length){r.append(node('p','No matches. Try a city name rather than a full street address.','muted'));return}for(const x of data.results){if(!goodPoint([x.latitude,x.longitude]))continue;const label=[x.name,x.admin1,x.country].filter(Boolean).join(', ');r.append(button(label,()=>{let d=destinations.find(a=>a.id==='city-'+x.id||norm(a.name)===norm(x.name)&&a.countryCode===x.country_code);if(!d){d={id:'city-'+x.id,name:x.name,region:[x.admin1,x.country].filter(Boolean).join(' · '),tag:'Custom destination',description:'Explore '+x.name+' using map discovery, local guides and travel tools.',country:x.country||'',countryCode:x.country_code||'',timezone:x.timezone||'',color:'#386f91',center:[x.latitude,x.longitude],bounds:bboxOf(x.latitude,x.longitude,12),places:[]};destinations.push(d);if(!isAdmin())return;localCities.push(d);write('tp-cities-v4',localCities.map(({places,...rest})=>rest));const{places,...card}=d;window.tripCloud?.mapsRequest?.({action:'publishDestination',destination:card}).catch(()=>{})}switchDest(d);$('add-panel').hidden=true;r.replaceChildren();setTab('explore');if(map)map.setView(d.center,13)},'result-btn'))}}catch{r.replaceChildren(node('p','City search unavailable. Try again when connected.','notice'))}}
 function renderPlan(){const p=plan();$('trip-start').value=p.start||'';$('trip-end').value=p.end||'';displayLocation();$('notes').value=p.notes||'';$('plan-date').value=$('plan-date').value||p.start||'';const choices=$('plan-place');choices.replaceChildren(node('option','Select a saved place'));choices.firstChild.value='';for(const x of placesForCurrent().filter(isSaved)){const o=node('option',x.name);o.value=x.name;choices.append(o)}drawPlanItems()}
 let itineraryView='list', calendarContext='', calendarMonth='', calendarDay='';
 const calendarMonthFormat=new Intl.DateTimeFormat('en-CA',{month:'long',year:'numeric',timeZone:'UTC'});
@@ -632,11 +651,12 @@ window.tripPlannerBridge={
   publicMapView:()=>{leafletView();if(map)map.invalidateSize();},
   current:()=>current,
   loadCatalogueDates,
+  loadPublicDestinations,
   visibleCatalogue:()=>{const places=new Set(cataloguePlaces());return visible.filter(p=>places.has(p));},
   directions,
   selectCataloguePlace:place=>{selected=place;drawCards();selection();},
   accountView:()=>{
-    destinations=isAdmin()?[...builtin,...localCities]:[...builtin];
+    rebuildDestinations();
     const id=isAdmin()?read('tp-current-v4','tulum'):null;
     switchDest(destinations.find(d=>d.id===id)||destinations[0],true);
     $('add-destination').hidden=!isAdmin();

@@ -76,6 +76,9 @@ service cloud.firestore {
     match /publishedCatalogues/{destination} {
       allow get: if true;
     }
+    match /publishedDestinations/{destination} {
+      allow read: if true;
+    }
     match /{document=**} { allow read, write: if false; }
   }
 }

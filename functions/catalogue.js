@@ -721,6 +721,33 @@ function resolveDestination(destinationId, customDestination) {
   return { article, country, bounds, seed: [] };
 }
 
+function cleanPublicDestination(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id ?? '');
+  if (!/^[a-z0-9-]{2,80}$/.test(id) || destinations.has(id)) return null;
+  const name = plain(raw.name, 100);
+  const region = plain(raw.region, 140);
+  const tag = plain(raw.tag, 100) || 'Custom destination';
+  const description = plain(raw.description, 300);
+  const country = plain(raw.country, 80);
+  const countryCode = plain(raw.countryCode, 8);
+  const timezone = plain(raw.timezone, 80);
+  const color = /^#[0-9a-f]{6}$/i.test(String(raw.color ?? '')) ? raw.color : '#386f91';
+  const center = raw.center;
+  const bounds = raw.bounds;
+  if (!name || !Array.isArray(center) || center.length !== 2 || !center.every(Number.isFinite) ||
+      Math.abs(center[0]) > 90 || Math.abs(center[1]) > 180 ||
+      !Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite)) {
+    return null;
+  }
+  const [west, south, east, north] = bounds;
+  if (west >= east || south >= north || east - west > 3 || north - south > 3 ||
+      south < -90 || north > 90 || west < -180 || east > 180) {
+    return null;
+  }
+  return { id, name, region, tag, description, country, countryCode, timezone, color, center, bounds };
+}
+
 module.exports = {
   destinations,
   fetchListings,
@@ -733,5 +760,6 @@ module.exports = {
   extractPlacesWithGemini,
   lookupOsmMatches,
   verifyWithGooglePlaces,
-  resolveDestination
+  resolveDestination,
+  cleanPublicDestination
 };

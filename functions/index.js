@@ -14,7 +14,8 @@ const {
   extractPlacesWithGemini,
   lookupOsmMatches,
   verifyWithGooglePlaces,
-  resolveDestination
+  resolveDestination,
+  cleanPublicDestination
 } = require('./catalogue');
 
 initializeApp();
@@ -256,6 +257,10 @@ async function importUrlCatalogue(request) {
     if (toAdd.length) {
       tx.set(published, { places: [...current, ...toAdd], updatedAt: new Date() });
     }
+    const publicCard = cleanPublicDestination(customDestination);
+    if (toAdd.length && publicCard) {
+      tx.set(db.collection('publishedDestinations').doc(publicCard.id), { ...publicCard, updatedAt: new Date() }, { merge: true });
+    }
     return toAdd.length;
   });
 
@@ -272,6 +277,18 @@ async function importUrlCatalogue(request) {
   };
 }
 
+async function publishDestination(request) {
+  const card = cleanPublicDestination(request.data?.destination);
+  if (!card) {
+    throw new HttpsError('invalid-argument', 'Choose a valid custom destination.');
+  }
+  await db.runTransaction(async tx => {
+    await requireAdministrator(request.auth?.token, tx);
+    tx.set(db.collection('publishedDestinations').doc(card.id), { ...card, updatedAt: new Date() }, { merge: true });
+  });
+  return { published: true, id: card.id };
+}
+
 exports.tripMaps = onCall({
   region: 'northamerica-northeast1',
   cors: ['https://alvinmailvaganam.github.io'],
@@ -281,6 +298,7 @@ exports.tripMaps = onCall({
 }, async request => {
   const { action, tripId } = request.data ?? {};
   if (action === 'checkInvite') return checkInvite(request);
+  if (action === 'publishDestination') return publishDestination(request);
   if (action === 'importUrl') return importUrlCatalogue(request);
   if (action === 'importCatalogue') return importCatalogue(request);
   if (action === 'publishCatalogue') return publishCatalogue(request);
