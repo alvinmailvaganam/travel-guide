@@ -21,6 +21,7 @@ const {
 initializeApp();
 const db = getFirestore();
 const browserKey = defineSecret('TRIP_MAPS_BROWSER_KEY');
+const placesSecret = defineSecret('TRIP_PLACES_SERVER_KEY');
 async function requireAccess(auth, tripId, tx) {
   const token = auth?.token;
   if (token?.email_verified !== true || typeof token.email !== 'string') {
@@ -207,12 +208,12 @@ async function importUrlCatalogue(request) {
   if (!extracted.length) {
     return {
       imported: 0, candidates: 0, duplicates: 0, skipped: 0, closedSkipped: 0,
-      placesVerified: 0, placesConfigured: Boolean(process.env.TRIP_PLACES_SERVER_KEY), usedAi
+      placesVerified: 0, placesConfigured: Boolean(placesSecret.value() || process.env.TRIP_PLACES_SERVER_KEY), usedAi
     };
   }
 
   const osmResult = await lookupOsmMatches(extracted, destination, existing.map(p => p.name), categories);
-  const placesKey = process.env.TRIP_PLACES_SERVER_KEY || '';
+  const placesKey = placesSecret.value() || process.env.TRIP_PLACES_SERVER_KEY || '';
   const verified = [];
   let closedSkipped = 0;
   let placesUnverified = 0;
@@ -292,7 +293,7 @@ async function publishDestination(request) {
 exports.tripMaps = onCall({
   region: 'northamerica-northeast1',
   cors: ['https://alvinmailvaganam.github.io'],
-  secrets: [browserKey],
+  secrets: [browserKey, placesSecret],
   maxInstances: 2,
   timeoutSeconds: 50
 }, async request => {
