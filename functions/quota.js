@@ -1,6 +1,6 @@
 'use strict';
 
-const limits = Object.freeze({ map: 9500, search: 4750, descriptions: 950 });
+const limits = Object.freeze({ map: 9500, search: 4750, descriptions: 950, ai: 1000 });
 
 function monthlyKey(now) {
   const parts = new Intl.DateTimeFormat('en-US', {

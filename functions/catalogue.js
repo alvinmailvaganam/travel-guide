@@ -1,5 +1,8 @@
 'use strict';
 
+const dns = require('node:dns/promises');
+const net = require('node:net');
+
 const destinations = new Map([
   [
     "tulum",
@@ -371,4 +374,364 @@ async function fetchListings(destination, categoriesToImport = [], existing = []
   };
 }
 
-module.exports = { destinations, fetchListings, importCategories, listings, matchingPlaces };
+async function lookupOsmMatches(candidates, destination, existing = [], categoriesToImport = []) {
+  const [west, south, east, north] = destination.bounds;
+  const known = new Set([...(destination.seed ?? []), ...existing].map(normalize));
+  const lookups = new Map();
+  const duplicates = new Set();
+  for (const item of candidates) {
+    const name = plain(item.name, 120);
+    const key = normalize(name);
+    if (key.length < 3 || !inScope(item, categoriesToImport)) continue;
+    if (known.has(key)) { duplicates.add(key); continue; }
+    const coords = articlePoint(item);
+    if (coords && (coords[0] < south || coords[0] > north || coords[1] < west || coords[1] > east)) continue;
+    const current = lookups.get(key);
+    if (!current || (coords && !articlePoint(current.item))) {
+      const [lat, lon] = coords ?? [(south + north) / 2, (west + east) / 2];
+      lookups.set(key, { item, name, lat, lon });
+    }
+  }
+  const pool = [...lookups.values()].slice(0, 12);
+  const elements = new Map();
+  let lookupFailures = 0;
+  for (let i = 0; i < pool.length; i += 2) {
+    const responses = await Promise.allSettled(pool.slice(i, i + 2).map(async ({ name, lat, lon }) => {
+      const params = new URLSearchParams({ q: name, lat, lon, bbox: destination.bounds.join(','), limit: '6' });
+      return readSource('https://photon.komoot.io/api/?' + params, 4500);
+    }));
+    for (const result of responses) {
+      if (result.status !== 'fulfilled' || !Array.isArray(result.value.features)) {
+        lookupFailures++;
+        continue;
+      }
+      for (const feature of result.value.features) {
+        const detail = feature.properties ?? {};
+        const type = { N: 'node', W: 'way', R: 'relation' }[detail.osm_type];
+        const [lon, lat] = feature.geometry?.coordinates ?? [];
+        if (!type || !Number.isSafeInteger(detail.osm_id) || !detail.osm_key ||
+            normalize(detail.name).length < 3 || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        elements.set(type + '/' + detail.osm_id, {
+          type, id: detail.osm_id, lat, lon,
+          tags: {
+            name: detail.name, [detail.osm_key]: detail.osm_value,
+            'addr:street': detail.street, 'addr:housenumber': detail.housenumber
+          }
+        });
+      }
+    }
+  }
+  if (lookupFailures && lookupFailures === pool.length) throw new Error('Map checks did not respond');
+  const osm = [...elements.values()];
+  const byName = new Map();
+  for (const row of osm) {
+    if (row.tags?.disused === 'yes' || row.tags?.abandoned === 'yes' ||
+        row.tags?.opening_hours === 'closed' || row.tags?.['demolished:building']) continue;
+    const key = normalize(row.tags?.name);
+    if (!key) continue;
+    const group = byName.get(key) ?? [];
+    group.push(row);
+    byName.set(key, group);
+  }
+  const added = [];
+  let skipped = 0;
+  for (const { item, name } of pool) {
+    const key = normalize(name);
+    const coordinates = articlePoint(item);
+    const matches = (byName.get(key) ?? []).filter(row => {
+      const { lat, lon } = row.center ?? row;
+      return lat >= south && lat <= north && lon >= west && lon <= east &&
+        (!coordinates || distance(lat, lon, coordinates) <= 250) &&
+        placeTags(row.tags, item).some(kind => suggestions[item.section].includes(kind));
+    });
+    if (!matches.length) { skipped++; continue; }
+    const anchor = matches[0];
+    const allClose = matches.every(row => distance(row.lat, row.lon, [anchor.lat, anchor.lon]) <= 150);
+    if (!allClose) { skipped++; continue; }
+    const row = anchor;
+    const tags = placeTags(row.tags, item);
+    const kind = categoriesToImport.length ? tags.find(tag => categoriesToImport.includes(tag)) : tags[0];
+    if (!kind) { skipped++; continue; }
+    const address = plain(item.address, 180) ||
+      [plain(row.tags['addr:housenumber'], 15), plain(row.tags['addr:street'], 145)].filter(Boolean).join(' ');
+    const cuisine = plain(row.tags.cuisine, 80).replaceAll(';', ', ').replaceAll('_', ' ');
+    const dietNote = tags.includes('GlutenFree') ? ' Confirm ingredients and preparation with the venue.' : '';
+    const desc = descriptors[kind] + ' in the ' + destination.article + ' area' +
+      (cuisine ? ' serving ' + cuisine + ' cuisine.' : '.') + dietNote;
+    added.push({
+      name, desc, address, tags,
+      point: [row.lat, row.lon], website: website(item.url || row.tags.website),
+      source: 'https://www.openstreetmap.org/' + row.type + '/' + row.id,
+      recommendation: item.recommendation, price: 'unknown', osm: false
+    });
+  }
+  return { added, duplicates: duplicates.size, skipped, lookupFailures, unscanned: Math.max(0, lookups.size - pool.length) };
+}
+
+function isPrivateIp(ip) {
+  if (net.isIPv4(ip)) {
+    const parts = ip.split('.').map(Number);
+    const [a, b] = parts;
+    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+  }
+  if (net.isIPv6(ip)) {
+    const low = ip.toLowerCase();
+    return low === '::1' || low === '::' || low.startsWith('fe80:') || low.startsWith('fc') || low.startsWith('fd') ||
+      (low.startsWith('::ffff:') && isPrivateIp(low.slice(7)));
+  }
+  return true;
+}
+
+async function assertPublicUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl ?? '').trim());
+  } catch {
+    throw new Error('Enter a valid https:// website URL.');
+  }
+  if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password || !parsed.hostname) {
+    throw new Error('Only public http/https website URLs are allowed.');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+    throw new Error('Private or local network URLs are not allowed.');
+  }
+  if (net.isIP(host)) {
+    if (isPrivateIp(host)) throw new Error('Private IP addresses are not allowed.');
+    return parsed.href;
+  }
+  const records = await dns.lookup(host, { all: true });
+  if (!records.length || records.some(entry => isPrivateIp(entry.address))) {
+    throw new Error('Could not verify a public IP address for that website.');
+  }
+  return parsed.href;
+}
+
+async function fetchSafeHtml(rawUrl) {
+  let currentUrl = await assertPublicUrl(rawUrl);
+  for (let hops = 0; hops < 3; hops++) {
+    const response = await fetch(currentUrl, {
+      headers: { 'User-Agent': agent, Accept: 'text/html,application/xhtml+xml' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10000)
+    });
+    if (response.status >= 300 && response.status < 400 && response.headers.get('location')) {
+      currentUrl = await assertPublicUrl(new URL(response.headers.get('location'), currentUrl).href);
+      continue;
+    }
+    if (!response.ok) throw new Error('Website returned HTTP ' + response.status + '.');
+    const type = (response.headers.get('content-type') || '').toLowerCase();
+    if (!type.includes('html') && !type.includes('xml')) {
+      throw new Error('That link did not return a webpage.');
+    }
+    const text = await response.text();
+    if (text.length > 1500000) return { html: text.slice(0, 1500000), url: currentUrl };
+    return { html: text, url: currentUrl };
+  }
+  throw new Error('Too many redirects from that website.');
+}
+
+function decodeHtml(text) {
+  return String(text ?? '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&apos;|&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function sectionForSchemaType(typeValue) {
+  const types = (Array.isArray(typeValue) ? typeValue : [typeValue]).map(t => String(t ?? '').toLowerCase());
+  if (types.some(t => /bar|pub|nightclub/.test(t))) return 'drink';
+  if (types.some(t => /restaurant|cafe|bakery|food|icecream/.test(t))) return 'eat';
+  if (types.some(t => /store|shop|pharmacy/.test(t))) return 'buy';
+  if (types.some(t => /tourist|museum|park|beach|attraction|landmark|place/.test(t))) return 'see';
+  return 'see';
+}
+
+const SKIP_HEADING = /^(?:table of contents|related|more |read more|subscribe|sign up|newsletter|leave a comment|comments|share|about|contact|menu|privacy|cookie|faq|frequently asked|introduction|conclusion|getting there|where to stay|how to|best time|summary)/i;
+
+function cleanCandidateName(raw) {
+  let name = decodeHtml(raw)
+    .replace(/^(?:#?\d{1,3}[.):\-–—]\s+|[-•*]\s+)/, '')
+    .replace(/\s*\([^)]{0,40}\)\s*$/, '')
+    .trim();
+  if (name.includes(' - ')) name = name.split(' - ')[0].trim();
+  if (name.includes(' — ')) name = name.split(' — ')[0].trim();
+  if (name.length < 3 || name.length > 80 || SKIP_HEADING.test(name)) return '';
+  if (name.split(/\s+/).length > 8 || /[?!]$/.test(name)) return '';
+  return plain(name, 80);
+}
+
+function extractPlacesFromHtml(html, pageUrl) {
+  const host = new URL(pageUrl).hostname.replace(/^www\./, '');
+  const recommendation = [host, pageUrl];
+  const seen = new Set();
+  const candidates = [];
+  const push = (rawName, section = 'eat', extra = {}) => {
+    const name = cleanCandidateName(rawName);
+    const key = normalize(name);
+    if (!name || key.length < 3 || seen.has(key)) return;
+    seen.add(key);
+    candidates.push({ name, section, recommendation, ...extra });
+  };
+
+  for (const match of html.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+    try {
+      const parsed = JSON.parse(match[1]);
+      const queue = [parsed];
+      while (queue.length && candidates.length < 40) {
+        const node = queue.shift();
+        if (!node || typeof node !== 'object') continue;
+        if (Array.isArray(node)) { queue.push(...node); continue; }
+        if (Array.isArray(node['@graph'])) queue.push(...node['@graph']);
+        if (Array.isArray(node.itemListElement)) queue.push(...node.itemListElement);
+        if (node.item && typeof node.item === 'object') queue.push(node.item);
+        const typeText = Array.isArray(node['@type']) ? node['@type'].join(' ') : String(node['@type'] ?? '');
+        if (/restaurant|cafe|bakery|food|bar|pub|nightclub|localbusiness|tourist|museum|park|beach|store|pharmacy|place/i.test(typeText) && node.name) {
+          const geo = node.geo ?? {};
+          const addr = typeof node.address === 'string' ? node.address :
+            [node.address?.streetAddress, node.address?.addressLocality].filter(Boolean).join(', ');
+          push(node.name, sectionForSchemaType(node['@type']), {
+            address: plain(addr, 180),
+            url: website(node.url),
+            lat: geo.latitude,
+            long: geo.longitude
+          });
+        }
+      }
+    } catch { /* Ignore invalid JSON-LD blocks */ }
+  }
+
+  const mainMatch = html.match(/<(?:main|article)\b[^>]*>([\s\S]*?)<\/(?:main|article)>/i);
+  const body = (mainMatch ? mainMatch[1] : html)
+    .replace(/<(script|style|nav|header|footer|aside|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ');
+
+  for (const match of body.matchAll(/<h[2-4]\b[^>]*>([\s\S]*?)<\/h[2-4]>/gi)) {
+    if (candidates.length >= 30) break;
+    push(match[1], 'eat');
+  }
+  for (const match of body.matchAll(/<li\b[^>]*>\s*(?:<(?:strong|b|a)\b[^>]*>([\s\S]*?)<\/(?:strong|b|a)>)/gi)) {
+    if (candidates.length >= 30) break;
+    push(match[1], 'eat');
+  }
+  return candidates.slice(0, 24);
+}
+
+async function extractPlacesWithGemini(html, pageUrl, destination, geminiKey) {
+  if (!geminiKey) return null;
+  const host = new URL(pageUrl).hostname.replace(/^www\./, '');
+  const stripped = decodeHtml(
+    html.replace(/<(script|style|nav|header|footer|aside|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+  ).slice(0, 15000);
+  if (stripped.length < 80) return null;
+
+  const prompt = `Extract up to 15 real physical venues (restaurants, cafes, bars, beaches, parks, attractions, shops) in ${destination.article} from this webpage text. Return ONLY a JSON array of objects with {"name":"exact venue name","section":"eat|see|do|drink|buy"}. Text:\n${stripped}`;
+  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=' + encodeURIComponent(geminiKey);
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: { responseMimeType: 'application/json', temperature: 0 }
+    }),
+    signal: AbortSignal.timeout(12000)
+  });
+  if (!response.ok) return null;
+  const payload = await response.json();
+  const rawJson = payload.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!rawJson) return null;
+  const parsed = JSON.parse(rawJson);
+  if (!Array.isArray(parsed)) return null;
+  const recommendation = [host, pageUrl];
+  const validSections = new Set(['eat', 'see', 'do', 'drink', 'buy', 'go']);
+  const out = [];
+  for (const entry of parsed.slice(0, 15)) {
+    const name = cleanCandidateName(entry?.name);
+    const section = validSections.has(entry?.section) ? entry.section : 'eat';
+    if (name) out.push({ name, section, recommendation });
+  }
+  return out.length ? out : null;
+}
+
+async function verifyWithGooglePlaces(place, destination, placesKey) {
+  if (!placesKey) return { status: 'skipped-no-key' };
+  const [west, south, east, north] = destination.bounds;
+  const query = [place.name, destination.article, destination.country].filter(Boolean).join(', ');
+  const response = await fetch('https://places.googleapis.com/v1/places:searchText', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Goog-Api-Key': placesKey,
+      'X-Goog-FieldMask': 'places.businessStatus,places.displayName,places.location'
+    },
+    body: JSON.stringify({
+      textQuery: query,
+      pageSize: 3,
+      locationRestriction: {
+        rectangle: {
+          low: { latitude: south, longitude: west },
+          high: { latitude: north, longitude: east }
+        }
+      }
+    }),
+    signal: AbortSignal.timeout(7000)
+  });
+  if (!response.ok) throw new Error('Google Places check returned HTTP ' + response.status);
+  const data = await response.json();
+  const hits = Array.isArray(data.places) ? data.places : [];
+  const targetKey = normalize(place.name);
+  for (const hit of hits) {
+    const lat = hit.location?.latitude;
+    const lon = hit.location?.longitude;
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    if (distance(lat, lon, place.point) > 1500) continue;
+    const hitKey = normalize(hit.displayName?.text);
+    if (!hitKey || (!hitKey.includes(targetKey) && !targetKey.includes(hitKey) && hits.length > 1)) continue;
+    if (hit.businessStatus === 'OPERATIONAL') return { status: 'operational' };
+    if (hit.businessStatus === 'CLOSED_PERMANENTLY' || hit.businessStatus === 'CLOSED_TEMPORARILY') {
+      return { status: 'closed' };
+    }
+  }
+  return { status: 'unverified' };
+}
+
+function resolveDestination(destinationId, customDestination) {
+  if (destinations.has(destinationId)) return destinations.get(destinationId);
+  if (!customDestination || typeof customDestination !== 'object') return null;
+  const id = String(customDestination.id ?? '');
+  const article = plain(customDestination.name, 100);
+  const country = plain(customDestination.country, 80);
+  const bounds = customDestination.bounds;
+  if (!/^[a-z0-9-]{2,80}$/.test(id) || id !== destinationId || !article ||
+      !Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite)) {
+    return null;
+  }
+  const [west, south, east, north] = bounds;
+  if (west >= east || south >= north || east - west > 3 || north - south > 3 ||
+      south < -90 || north > 90 || west < -180 || east > 180) {
+    return null;
+  }
+  return { article, country, bounds, seed: [] };
+}
+
+module.exports = {
+  destinations,
+  fetchListings,
+  importCategories,
+  listings,
+  matchingPlaces,
+  assertPublicUrl,
+  fetchSafeHtml,
+  extractPlacesFromHtml,
+  extractPlacesWithGemini,
+  lookupOsmMatches,
+  verifyWithGooglePlaces,
+  resolveDestination
+};

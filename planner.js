@@ -234,16 +234,20 @@ async function jsonFetch(url,options={},timeout=30000){const controller=new Abor
 function canImportCatalogue(destination=current){
  return builtin.some(d=>d.id===destination.id);
 }
+function canLoadCatalogue(destination=current){
+ return /^[a-z0-9-]{2,80}$/.test(String(destination?.id||''));
+}
 function updateDiscoveryControls(){
  window.tripGoogleMap?.updateAccess();
  $('catalogue-import').hidden=!isAdmin()||!canImportCatalogue();
+ if($('catalogue-url-form'))$('catalogue-url-form').hidden=!isAdmin();
  $('catalogue-status').hidden=!isAdmin()||!$('catalogue-status').textContent;
  const review=$('catalogue-review');
  review.hidden=!isAdmin()||review.dataset.destination!==current.id||!review.childElementCount;
 }
 function loadCatalogue(force=false,destination=current){
  const cloud=window.tripCloud;
- if(!cloud?.readCatalogue||!canImportCatalogue(destination))return;
+ if(!cloud?.readCatalogue||!canLoadCatalogue(destination))return;
  if(!force&&catalogueLoads.has(destination.id))return catalogueLoads.get(destination.id);
  const task=cloud.readCatalogue(destination.id).then(({places,updatedAt})=>{
   publishedPlaces.set(destination.id,places);
@@ -310,7 +314,7 @@ function showCatalogueReview(destination, report){
   const row=node('li');
   const title=node('strong',place.name);
   row.append(title,node('div',[place.address,place.tags.map(tag=>CATS[tag]?.[0]||tag).join(', ')].filter(Boolean).join(' · '),'muted'));
-  const map=anchor('Check in Google Maps ↗','https://www.google.com/maps/search/?'+new URLSearchParams({api:'1',query:place.name+', '+destination.name+', Quintana Roo, Mexico'}));
+  const map=anchor('Check in Google Maps ↗','https://www.google.com/maps/search/?'+new URLSearchParams({api:'1',query:[place.name,destination.name,destination.country].filter(Boolean).join(', ')}));
   const links=node('div','','row');
   links.append(map,anchor('Compare OpenStreetMap Pin ↗',place.source));
   if(place.recommendation)links.append(anchor('Recommended by '+place.recommendation[0]+' ↗',place.recommendation[1]));
@@ -355,6 +359,34 @@ async function importCatalogue(){
    error.message.replace(/\s*\[\d{3}\]$/,''):'The import could not finish. Try again later.');
  }finally{
   button.textContent='Scrape to Database';
+  button.disabled=false;
+ }
+}
+async function importFromUrl(event){
+ event.preventDefault();
+ const form=$('catalogue-url-form'),input=$('catalogue-url'),button=$('catalogue-url-import');
+ if(!isAdmin()||!form||!input.reportValidity()||button.disabled)return;
+ const destination=current,url=input.value.trim();
+ const scope=[...categories].filter(tag=>tag!=='Saved'&&tag!=='Visited');
+ button.disabled=true;
+ button.textContent='Scanning…';
+ catalogueStatus('Scanning '+url+' for '+destination.name+'…');
+ try{
+  const payload={action:'importUrl',destinationId:destination.id,url,categories:scope};
+  if(!canImportCatalogue(destination))payload.customDestination={id:destination.id,name:destination.name,country:destination.country||'',bounds:destination.bounds};
+  const result=await window.tripCloud.mapsRequest(payload);
+  if(current.id!==destination.id||!isAdmin())return;
+  const note=result.placesConfigured?'':' (OSM matched; add Google Places server key for open/closed check)';
+  const quotaNote=result.quotaHit?' · Monthly Google Places free limit reached':'';
+  catalogueStatus(destination.name+' · '+result.imported+' auto-saved ('+result.candidates+' found · '+result.duplicates+' duplicates · '+result.closedSkipped+' closed · '+result.skipped+' unmatched)'+quotaNote+note+'.');
+  if(result.imported){
+   input.value='';
+   await loadCatalogue(true,destination);
+  }
+ }catch(error){
+  catalogueStatus(error.message?error.message.replace(/\s*\[\d{3}\]$/,''):'Could not scan that website URL.');
+ }finally{
+  button.textContent='Scan & Save';
   button.disabled=false;
  }
 }
@@ -594,7 +626,7 @@ async function copyItinerary(){
  }catch{window.prompt('Select and copy your itinerary:',content)}
 }
 let installPrompt=null;addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;$('install-app').hidden=false});addEventListener('appinstalled',()=>{$('install-app').hidden=true;installPrompt=null});
-function start(){$('install-app').onclick=async()=>{if(installPrompt){try{await installPrompt.prompt()}finally{installPrompt=null;$('install-app').hidden=true}}};for(const id of ['from-currency','to-currency']){for(const c of currencies){const o=node('option',c);o.value=c;$(id).append(o)}}$('from-currency').value='CAD';$('to-currency').value=countryCurrencies[current.countryCode]||'USD';$('city-form').addEventListener('submit',citySearch);$('add-destination').onclick=()=>{$('add-panel').hidden=!$('add-panel').hidden;if(!$('add-panel').hidden)$('city-query').focus()};for(const t of ['explore','plan','tools'])$('tab-'+t).onclick=()=>setTab(t);$('search').oninput=()=>renderPlaces(false);for(const id of ['distance','price','sort'])$(id).onchange=()=>{if(id==='distance'&&$('distance').value!=='all'&&!origin()){$('distance').value='all';$('refresh-status').textContent='Save accommodation coordinates in My Plan or enable GPS before filtering by distance.'}renderPlaces(false)};$('catalogue-import').onclick=importCatalogue;if($('toggle-map'))$('toggle-map').onclick=()=>setMapCollapsed(!$('map-body').hidden);$('reset-map').onclick=()=>showAll(true);$('near').onclick=nearMe;setupLocation();$('clear-pin').onclick=()=>{if(!canEdit())return;lookupVersion++;locationKey='';plan().pin=null;if(!gps)$('distance').value='all';savePlan();renderPlan();renderPlaces(false);$('plan-status').textContent='Accommodation pin removed.'};for(const [id,k] of [['trip-start','start'],['trip-end','end'],['notes','notes']])$(id).oninput=()=>{plan()[k]=$(id).value;savePlan()};$('add-plan-place').onclick=()=>{const p=placesForCurrent().find(x=>x.name===$('plan-place').value);if(p)addToPlan(p)};$('custom-plan-form').onsubmit=e=>{e.preventDefault();const name=$('custom-plan').value.trim();if(name){plan().items.push({id:Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),name,date:$('plan-date').value,time:$('plan-time').value,desc:'',url:''});$('custom-plan').value='';savePlan();drawPlanItems()}};$('share-plan').onclick=()=>shareText(current.name+' itinerary',itineraryText());$('copy-plan').onclick=copyItinerary;$('download-plan').onclick=downloadItinerary;$('itinerary-list').onclick=()=>itineraryMode('list');$('itinerary-calendar').onclick=()=>itineraryMode('calendar');$('itinerary-prev-month').onclick=()=>shiftCalendarMonth(-1);$('itinerary-next-month').onclick=()=>shiftCalendarMonth(1);$('weather-refresh').onclick=weather;$('rate-refresh').onclick=fetchRate;for(const id of ['amount','rate'])$(id).oninput=updateMoney;for(const id of ['from-currency','to-currency'])$(id).onchange=()=>{$('rate').value='';$('rate-status').textContent='';updateMoney()};for(const id of ['bill','tip-percent','split'])$(id).oninput=tip;$('phrase-language').onchange=renderPhrases;$('translate').onclick=()=>{const text=$('translate-text').value;window.open('https://translate.google.com/?sl=auto&tl='+encodeURIComponent($('translate-lang').value)+'&text='+encodeURIComponent(text)+'&op=translate','_blank','noopener')};const online=()=>{$('offline-banner').hidden=navigator.onLine};addEventListener('online',online);addEventListener('offline',online);online();initMap();render();renderPlan();renderResources();clock();setInterval(clock,30000);tip();updateMoney();if('serviceWorker'in navigator){navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(()=>navigator.serviceWorker.ready).then(()=>{$('offline-status').textContent='Offline app shell ready. Saved places and plans work offline; maps, forecasts, rates and new discovery require internet.'}).catch(()=>{$('offline-status').textContent='Offline app setup not available in this browser.'})}else $('offline-status').textContent='Offline app installation not supported in this browser.';}
+function start(){$('install-app').onclick=async()=>{if(installPrompt){try{await installPrompt.prompt()}finally{installPrompt=null;$('install-app').hidden=true}}};for(const id of ['from-currency','to-currency']){for(const c of currencies){const o=node('option',c);o.value=c;$(id).append(o)}}$('from-currency').value='CAD';$('to-currency').value=countryCurrencies[current.countryCode]||'USD';$('city-form').addEventListener('submit',citySearch);$('add-destination').onclick=()=>{$('add-panel').hidden=!$('add-panel').hidden;if(!$('add-panel').hidden)$('city-query').focus()};for(const t of ['explore','plan','tools'])$('tab-'+t).onclick=()=>setTab(t);$('search').oninput=()=>renderPlaces(false);for(const id of ['distance','price','sort'])$(id).onchange=()=>{if(id==='distance'&&$('distance').value!=='all'&&!origin()){$('distance').value='all';$('refresh-status').textContent='Save accommodation coordinates in My Plan or enable GPS before filtering by distance.'}renderPlaces(false)};$('catalogue-import').onclick=importCatalogue;if($('catalogue-url-form'))$('catalogue-url-form').onsubmit=importFromUrl;if($('toggle-map'))$('toggle-map').onclick=()=>setMapCollapsed(!$('map-body').hidden);$('reset-map').onclick=()=>showAll(true);$('near').onclick=nearMe;setupLocation();$('clear-pin').onclick=()=>{if(!canEdit())return;lookupVersion++;locationKey='';plan().pin=null;if(!gps)$('distance').value='all';savePlan();renderPlan();renderPlaces(false);$('plan-status').textContent='Accommodation pin removed.'};for(const [id,k] of [['trip-start','start'],['trip-end','end'],['notes','notes']])$(id).oninput=()=>{plan()[k]=$(id).value;savePlan()};$('add-plan-place').onclick=()=>{const p=placesForCurrent().find(x=>x.name===$('plan-place').value);if(p)addToPlan(p)};$('custom-plan-form').onsubmit=e=>{e.preventDefault();const name=$('custom-plan').value.trim();if(name){plan().items.push({id:Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),name,date:$('plan-date').value,time:$('plan-time').value,desc:'',url:''});$('custom-plan').value='';savePlan();drawPlanItems()}};$('share-plan').onclick=()=>shareText(current.name+' itinerary',itineraryText());$('copy-plan').onclick=copyItinerary;$('download-plan').onclick=downloadItinerary;$('itinerary-list').onclick=()=>itineraryMode('list');$('itinerary-calendar').onclick=()=>itineraryMode('calendar');$('itinerary-prev-month').onclick=()=>shiftCalendarMonth(-1);$('itinerary-next-month').onclick=()=>shiftCalendarMonth(1);$('weather-refresh').onclick=weather;$('rate-refresh').onclick=fetchRate;for(const id of ['amount','rate'])$(id).oninput=updateMoney;for(const id of ['from-currency','to-currency'])$(id).onchange=()=>{$('rate').value='';$('rate-status').textContent='';updateMoney()};for(const id of ['bill','tip-percent','split'])$(id).oninput=tip;$('phrase-language').onchange=renderPhrases;$('translate').onclick=()=>{const text=$('translate-text').value;window.open('https://translate.google.com/?sl=auto&tl='+encodeURIComponent($('translate-lang').value)+'&text='+encodeURIComponent(text)+'&op=translate','_blank','noopener')};const online=()=>{$('offline-banner').hidden=navigator.onLine};addEventListener('online',online);addEventListener('offline',online);online();initMap();render();renderPlan();renderResources();clock();setInterval(clock,30000);tip();updateMoney();if('serviceWorker'in navigator){navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(()=>navigator.serviceWorker.ready).then(()=>{$('offline-status').textContent='Offline app shell ready. Saved places and plans work offline; maps, forecasts, rates and new discovery require internet.'}).catch(()=>{$('offline-status').textContent='Offline app setup not available in this browser.'})}else $('offline-status').textContent='Offline app installation not supported in this browser.';}
 let previousDestination;
 window.tripPlannerBridge={
   publicMapView:()=>{leafletView();if(map)map.invalidateSize();},

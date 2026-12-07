@@ -5,7 +5,17 @@ const { getFirestore } = require('firebase-admin/firestore');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { defineSecret } = require('firebase-functions/params');
 const { monthlyKey, nextUsage, isAdministrator } = require('./quota');
-const { destinations, fetchListings, importCategories, matchingPlaces } = require('./catalogue');
+const {
+  fetchListings,
+  importCategories,
+  matchingPlaces,
+  fetchSafeHtml,
+  extractPlacesFromHtml,
+  extractPlacesWithGemini,
+  lookupOsmMatches,
+  verifyWithGooglePlaces,
+  resolveDestination
+} = require('./catalogue');
 
 initializeApp();
 const db = getFirestore();
@@ -35,25 +45,45 @@ async function requireAdministrator(token, tx) {
   }
 }
 
-function catalogueDocs(destinationId) {
-  if (!destinations.has(destinationId)) {
-    throw new HttpsError('invalid-argument', 'Choose a destination with import sources.');
+function catalogueDocs(destinationId, customDestination) {
+  const destination = resolveDestination(destinationId, customDestination);
+  if (!destination) {
+    throw new HttpsError('invalid-argument', 'Choose a valid destination first.');
   }
   return {
+    destination,
     attempt: db.collection('catalogueImportRuns').doc(destinationId),
     published: db.collection('publishedCatalogues').doc(destinationId)
   };
 }
 
+async function consumeQuota(action, count = 1) {
+  const month = db.collection('mapsUsage').doc(monthlyKey(new Date()));
+  return db.runTransaction(async tx => {
+    const usage = (await tx.get(month)).data();
+    let current = usage;
+    let next = null;
+    for (let i = 0; i < count; i++) {
+      next = nextUsage(current, action);
+      if (next === null) return false;
+      current = { ...current, [action]: next };
+    }
+    tx.set(month, { [action]: next }, { merge: true });
+    return true;
+  });
+}
+
 async function importCatalogue(request) {
-  const { destinationId, categories = [] } = request.data ?? {};
+  const { destinationId, categories = [], customDestination } = request.data ?? {};
   if (!Array.isArray(categories) || categories.length > importCategories.size ||
       categories.some(tag => !importCategories.has(tag))) {
     throw new HttpsError('invalid-argument', 'Choose valid place categories.');
   }
-  const { attempt, published } = catalogueDocs(destinationId);
+  const { destination, attempt, published } = catalogueDocs(destinationId, customDestination);
+  if (!destination.seed?.length) {
+    throw new HttpsError('invalid-argument', 'Paste a website URL to scan places for custom cities.');
+  }
   const token = request.auth?.token;
-  const destination = destinations.get(destinationId);
   const scope = [...new Set(categories)].sort().join(',');
   const run = await db.runTransaction(async tx => {
     await requireAdministrator(token, tx);
@@ -141,6 +171,107 @@ async function checkInvite(request) {
   return { invited: !snap.empty };
 }
 
+async function importUrlCatalogue(request) {
+  const { destinationId, url, categories = [], customDestination } = request.data ?? {};
+  if (!Array.isArray(categories) || categories.length > importCategories.size ||
+      categories.some(tag => !importCategories.has(tag))) {
+    throw new HttpsError('invalid-argument', 'Choose valid place categories.');
+  }
+  const { destination, published } = catalogueDocs(destinationId, customDestination);
+  const existing = await db.runTransaction(async tx => {
+    await requireAdministrator(request.auth?.token, tx);
+    const snap = await tx.get(published);
+    return snap.data()?.places ?? [];
+  });
+
+  let page;
+  try {
+    page = await fetchSafeHtml(url);
+  } catch (error) {
+    throw new HttpsError('invalid-argument', error.message || 'Could not read that website URL.');
+  }
+
+  let extracted = null;
+  let usedAi = false;
+  const geminiKey = process.env.TRIP_GEMINI_API_KEY || '';
+  if (geminiKey && await consumeQuota('ai', 1)) {
+    try {
+      extracted = await extractPlacesWithGemini(page.html, page.url, destination, geminiKey);
+      usedAi = Boolean(extracted?.length);
+    } catch { /* Fall back cleanly to free HTML parser */ }
+  }
+  if (!extracted?.length) {
+    extracted = extractPlacesFromHtml(page.html, page.url);
+  }
+  if (!extracted.length) {
+    return {
+      imported: 0, candidates: 0, duplicates: 0, skipped: 0, closedSkipped: 0,
+      placesVerified: 0, placesConfigured: Boolean(process.env.TRIP_PLACES_SERVER_KEY), usedAi
+    };
+  }
+
+  const osmResult = await lookupOsmMatches(extracted, destination, existing.map(p => p.name), categories);
+  const placesKey = process.env.TRIP_PLACES_SERVER_KEY || '';
+  const verified = [];
+  let closedSkipped = 0;
+  let placesUnverified = 0;
+  let quotaHit = false;
+
+  for (const place of osmResult.added) {
+    if (!placesKey) {
+      verified.push(place);
+      continue;
+    }
+    const allowed = await consumeQuota('search', 1);
+    if (!allowed) {
+      quotaHit = true;
+      break;
+    }
+    try {
+      const check = await verifyWithGooglePlaces(place, destination, placesKey);
+      if (check.status === 'operational') {
+        verified.push({ ...place, verifiedOpen: true });
+      } else if (check.status === 'closed') {
+        closedSkipped++;
+      } else {
+        placesUnverified++;
+      }
+    } catch {
+      placesUnverified++;
+    }
+  }
+
+  const saved = await db.runTransaction(async tx => {
+    await requireAdministrator(request.auth?.token, tx);
+    const snap = await tx.get(published);
+    const current = snap.data()?.places ?? [];
+    const known = new Set(current.map(p => p.source));
+    const toAdd = [];
+    for (const place of verified) {
+      if (known.has(place.source)) continue;
+      if (current.length + toAdd.length >= 250) break;
+      known.add(place.source);
+      toAdd.push(place);
+    }
+    if (toAdd.length) {
+      tx.set(published, { places: [...current, ...toAdd], updatedAt: new Date() });
+    }
+    return toAdd.length;
+  });
+
+  return {
+    imported: saved,
+    candidates: extracted.length,
+    duplicates: osmResult.duplicates,
+    skipped: osmResult.skipped + placesUnverified,
+    closedSkipped,
+    placesVerified: placesKey ? verified.length : 0,
+    placesConfigured: Boolean(placesKey),
+    quotaHit,
+    usedAi
+  };
+}
+
 exports.tripMaps = onCall({
   region: 'northamerica-northeast1',
   cors: ['https://alvinmailvaganam.github.io'],
@@ -150,6 +281,7 @@ exports.tripMaps = onCall({
 }, async request => {
   const { action, tripId } = request.data ?? {};
   if (action === 'checkInvite') return checkInvite(request);
+  if (action === 'importUrl') return importUrlCatalogue(request);
   if (action === 'importCatalogue') return importCatalogue(request);
   if (action === 'publishCatalogue') return publishCatalogue(request);
   if (action !== 'map') throw new HttpsError('invalid-argument', 'Choose a map action.');

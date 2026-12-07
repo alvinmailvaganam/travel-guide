@@ -98,10 +98,12 @@ test('iPhone 13 mini mobile layout, safe areas, and collapsible map are wired', 
 test('functions/quota.js enforces monthly keys, limits, and admin rules', () => {
   const { limits, monthlyKey, nextUsage, isAdministrator } = require(path.join(root, 'functions', 'quota.js'));
 
+  assert.equal(limits.search, 4750);
   assert.equal(monthlyKey(new Date('2026-07-15T12:00:00Z')), '2026-07');
   assert.equal(nextUsage({}, 'map'), 1);
   assert.equal(nextUsage({ map: limits.map - 1 }, 'map'), limits.map);
   assert.equal(nextUsage({ map: limits.map }, 'map'), null);
+  assert.equal(nextUsage({ search: limits.search }, 'search'), null);
 
   assert.equal(
     isAdministrator(
@@ -117,4 +119,42 @@ test('functions/quota.js enforces monthly keys, limits, and admin rules', () => 
     ),
     false
   );
+});
+
+test('URL scraper extracts places safely, blocks private IPs, and resolves custom cities', async () => {
+  const {
+    assertPublicUrl,
+    extractPlacesFromHtml,
+    resolveDestination
+  } = require(path.join(root, 'functions', 'catalogue.js'));
+
+  await assert.rejects(() => assertPublicUrl('http://127.0.0.1/test'));
+  await assert.rejects(() => assertPublicUrl('http://169.254.169.254/latest/meta-data/'));
+  await assert.rejects(() => assertPublicUrl('https://localhost:8080/'));
+  await assert.rejects(() => assertPublicUrl('file:///etc/passwd'));
+
+  const html = `
+    <html><head><script type="application/ld+json">
+      {"@type":"Restaurant","name":"Hartwood","url":"https://hartwoodtulum.com"}
+    </script></head>
+    <body><main>
+      <h2>Table of Contents</h2>
+      <h2>1. Arca</h2>
+      <ul><li><strong>Cetli</strong> - great food</li></ul>
+    </main></body></html>
+  `;
+  const places = extractPlacesFromHtml(html, 'https://example.com/tulum-food');
+  assert.deepEqual(places.map(p => p.name), ['Hartwood', 'Arca', 'Cetli']);
+
+  assert.ok(resolveDestination('tulum'));
+  assert.ok(resolveDestination('city-6173331', {
+    id: 'city-6173331', name: 'Vancouver', country: 'Canada', bounds: [-123.25, 49.18, -123.0, 49.35]
+  }));
+  assert.equal(resolveDestination('city-bad', {
+    id: 'city-bad', name: 'Too Wide', bounds: [-10, -10, 10, 10]
+  }), null);
+
+  assert.match(read('index.html'), /id="catalogue-url-form"/);
+  assert.match(read('planner.js'), /action:'importUrl'/);
+  assert.match(read('functions/index.js'), /action === 'importUrl'/);
 });

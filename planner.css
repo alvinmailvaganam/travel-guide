@@ -11,6 +11,8 @@ main{max-width:1400px;margin:auto;padding:22px 24px 65px}.section{margin-bottom:
 
 body{overflow-x:clip}
 #toggle-map{display:none}
+.catalogue-url-form{margin-top:10px}
+.catalogue-url-form input{flex:1 1 210px;min-width:0}
 .guest-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
 .guest-row:last-child{border-bottom:0}
 .guest-label{font-size:13px;word-break:break-word}
