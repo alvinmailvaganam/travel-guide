@@ -1,0 +1,43 @@
+name: Deploy Firebase (Optional)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - firestore.rules
+      - firebase.json
+      - .firebaserc
+      - functions/**
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Firebase service account secret
+        id: check
+        env:
+          HAS_SECRET: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+        run: |
+          if [ "$HAS_SECRET" != "true" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping Firebase auto-deploy: add FIREBASE_SERVICE_ACCOUNT in GitHub Secrets to enable."
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.enabled == 'true'
+        with:
+          node-version: '22'
+      - uses: google-github-actions/auth@v2
+        if: steps.check.outputs.enabled == 'true'
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - name: Install Cloud Functions dependencies
+        if: steps.check.outputs.enabled == 'true'
+        working-directory: functions
+        run: npm ci
+      - name: Deploy Firestore rules and Cloud Functions
+        if: steps.check.outputs.enabled == 'true'
+        run: npx -y firebase-tools@latest deploy --only firestore:rules,functions --project trip-planner-9dcad --non-interactive

@@ -74,7 +74,7 @@ service cloud.firestore {
       allow delete: if ownedTrip(tripId);
     }
     match /publishedCatalogues/{destination} {
-      allow get: if destination in ['tulum','riviera-maya','cozumel'];
+      allow get: if true;
     }
     match /{document=**} { allow read, write: if false; }
   }

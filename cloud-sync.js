@@ -90,6 +90,15 @@ async function listTrips(){
    if(!docs.length)el.textContent=C.admin?'No cloud trips yet.':'No trips have been shared with this email.';
  }catch(e){if(epoch===authEpoch)report(e)}
 }
+async function copyInvite(email,role){
+ const site=new URL('./',location.href).href;
+ const trip=C.active?.destination?.name||'our trip';
+ const access=role==='editor'?'editing':'view-only';
+ const target=email?` with ${email}`:' with your invited email';
+ const message=`You're invited to the ${trip} trip (${access} access).\n\n1. Open ${site}\n2. Go to My Plan -> Account & Sharing\n3. Sign in${target} using "Sign In with Any Email Address" (or Google).`;
+ try{await navigator.clipboard.writeText(message);status(email?`Invite message copied for ${email}.`:'Invite message copied.')}
+ catch{window.prompt('Copy this invite message:',message)}
+}
 async function changeGuest(id,email,role){
  if(!C.admin||C.active?.id!==id)return;
  if(!email||email.includes('/')||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){status('Enter a valid email address.');return}
@@ -99,7 +108,7 @@ async function changeGuest(id,email,role){
    if(role){batch.set(guestRef(id,email),{role});batch.set(inboxRef(id,email),{invited:true})}
    else{batch.delete(guestRef(id,email));batch.delete(inboxRef(id,email))}
    await batch.commit();
-   if(C.active?.id===id){$('cloud-invite-email').value='';$('guest-role').value='viewer';status(role?'Access saved. Share the site address with the traveller.':'Guest access removed.')}
+   if(C.active?.id===id){$('cloud-invite-email').value='';$('guest-role').value='viewer';status(role?'Access saved. Use Copy Invite to share instructions with the traveller.':'Guest access removed.')}
  }catch(e){report(e)}
 }
 function watchAccess(a){
@@ -113,10 +122,11 @@ function watchAccess(a){
      for(const entry of snap.docs){
        const row=document.createElement('p');
        row.append(document.createTextNode(entry.id+' · '+(entry.data().role==='editor'?'Can edit':'View only')+' '));
-       const remove=document.createElement('button');remove.textContent='Remove';remove.onclick=()=>changeGuest(a.id,entry.id,null);
-       const toggle=document.createElement('button');const next=entry.data().role==='editor'?'viewer':'editor';toggle.textContent=next==='editor'?'Allow Edits':'Make View Only';
+       const copy=document.createElement('button');copy.type='button';copy.textContent='Copy Invite';copy.onclick=()=>copyInvite(entry.id,entry.data().role);
+       const remove=document.createElement('button');remove.type='button';remove.textContent='Remove';remove.onclick=()=>changeGuest(a.id,entry.id,null);
+       const toggle=document.createElement('button');toggle.type='button';const next=entry.data().role==='editor'?'viewer':'editor';toggle.textContent=next==='editor'?'Allow Edits':'Make View Only';
        toggle.onclick=()=>changeGuest(a.id,entry.id,next);
-       row.append(toggle,remove);root.append(row);
+       row.append(copy,toggle,remove);root.append(row);
      }
    },onError);
  }else{
@@ -155,7 +165,7 @@ async function startFirebase(){
    const reply=await sdk.httpsCallable(sdk.getFunctions(app,'northamerica-northeast1'),'tripMaps')(data);
    return reply.data;
  };
- await sdk.setPersistence(auth,sdk.browserSessionPersistence);
+ await sdk.setPersistence(auth,sdk.browserLocalPersistence);
  if(sdk.isSignInWithEmailLink(auth,location.href)){
    incomingLink=location.href;
    const clean=new URL(location.href);
@@ -181,6 +191,9 @@ $('cloud-reload').onclick=()=>{if(C.active)openTrip(C.active.id)};
 $('cloud-create').onclick=createTrip;$('cloud-list-refresh').onclick=listTrips;
 $('cloud-invite').onclick=()=>{
  if(C.active)changeGuest(C.active.id,$('cloud-invite-email').value.trim().toLowerCase(),$('guest-role').value);
+};
+$('cloud-copy-invite').onclick=()=>{
+ if(C.active)copyInvite($('cloud-invite-email').value.trim().toLowerCase(),$('guest-role').value);
 };
 $('cloud-delete').onclick=async()=>{
  if(!C.admin||!C.active||saving||!confirm('Permanently delete this cloud trip and remove every guest?'))return;

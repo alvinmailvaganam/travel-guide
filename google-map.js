@@ -51,7 +51,7 @@ function createMapFrame(key, center, expected) {
   frame.title = 'Interactive Google Map';
   frame.referrerPolicy = 'strict-origin';
   frame.style.cssText = 'display:block;width:100%;height:100%;border:0';
-  frame.src = './google-map-frame.html?v=4';
+  frame.src = './google-map-frame.html';
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       frame.remove();

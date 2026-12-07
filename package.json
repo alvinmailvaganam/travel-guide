@@ -1,0 +1,7 @@
+{
+  "name": "travel-guide",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/check.test.mjs"
+  }
+}

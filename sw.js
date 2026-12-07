@@ -1,1 +1,63 @@
-const CACHE='trip-planner-v5-gated-maps-24';const CORE=['./','./index.html','./planner.css?v=destination-updated-1','./planner.js?v=catalogue-9','./cloud-sync.js?v=catalogue-2','./google-map.js?v=14','./firebase-config.js','./destinations.js?v=tulum-guide-3','./manifest.webmanifest','./icon.svg'];self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(CORE)).then(()=>self.skipWaiting())));self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('trip-planner-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(u.searchParams.has('oobCode')||e.request.method!=='GET'||u.origin!==self.location.origin||!u.pathname.startsWith(new URL(self.registration.scope).pathname))return;e.respondWith(fetch(e.request).then(r=>{if(r.ok){const copy=r.clone();e.waitUntil(caches.open(CACHE).then(c=>c.put(e.request,copy)))}return r}).catch(async()=>{const c=await caches.open(CACHE);const hit=await c.match(e.request,{ignoreSearch:true});return hit||(e.request.mode==='navigate'?await c.match('./index.html'):new Response('Offline',{status:503}))}))});
+const CACHE = 'trip-planner-v6';
+const CORE = [
+  './',
+  './index.html',
+  './planner.css',
+  './planner.js',
+  './cloud-sync.js',
+  './google-map.js',
+  './firebase-config.js',
+  './destinations.js',
+  './manifest.webmanifest',
+  './icon.svg'
+];
+
+self.addEventListener('install', event => {
+  event.waitUntil(
+    caches.open(CACHE)
+      .then(cache => cache.addAll(CORE))
+      .then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.keys()
+      .then(keys => Promise.all(
+        keys
+          .filter(key => key.startsWith('trip-planner-') && key !== CACHE)
+          .map(key => caches.delete(key))
+      ))
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', event => {
+  const url = new URL(event.request.url);
+  if (
+    url.searchParams.has('oobCode') ||
+    event.request.method !== 'GET' ||
+    url.origin !== self.location.origin ||
+    !url.pathname.startsWith(new URL(self.registration.scope).pathname)
+  ) {
+    return;
+  }
+
+  event.respondWith(
+    fetch(event.request, { cache: 'no-cache' })
+      .then(response => {
+        if (response.ok) {
+          const copy = response.clone();
+          event.waitUntil(caches.open(CACHE).then(cache => cache.put(event.request, copy)));
+        }
+        return response;
+      })
+      .catch(async () => {
+        const cache = await caches.open(CACHE);
+        const hit = await cache.match(event.request, { ignoreSearch: true });
+        if (hit) return hit;
+        if (event.request.mode === 'navigate') return cache.match('./index.html');
+        return new Response('Offline', { status: 503 });
+      })
+  );
+});
