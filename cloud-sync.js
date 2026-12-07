@@ -120,13 +120,19 @@ function watchAccess(a){
      const root=$('guest-list');root.replaceChildren();
      if(snap.empty)root.textContent='Only you have access.';
      for(const entry of snap.docs){
-       const row=document.createElement('p');
-       row.append(document.createTextNode(entry.id+' · '+(entry.data().role==='editor'?'Can edit':'View only')+' '));
+       const row=document.createElement('div');
+       row.className='guest-row';
+       const label=document.createElement('span');
+       label.className='guest-label';
+       label.textContent=entry.id+' · '+(entry.data().role==='editor'?'Can edit':'View only');
+       const actions=document.createElement('div');
+       actions.className='row guest-actions';
        const copy=document.createElement('button');copy.type='button';copy.textContent='Copy Invite';copy.onclick=()=>copyInvite(entry.id,entry.data().role);
        const remove=document.createElement('button');remove.type='button';remove.textContent='Remove';remove.onclick=()=>changeGuest(a.id,entry.id,null);
        const toggle=document.createElement('button');toggle.type='button';const next=entry.data().role==='editor'?'viewer':'editor';toggle.textContent=next==='editor'?'Allow Edits':'Make View Only';
        toggle.onclick=()=>changeGuest(a.id,entry.id,next);
-       row.append(copy,toggle,remove);root.append(row);
+       actions.append(copy,toggle,remove);
+       row.append(label,actions);root.append(row);
      }
    },onError);
  }else{

@@ -82,6 +82,19 @@ test('firestore.rules enforces default deny and covers catalogue destinations', 
   }
 });
 
+test('iPhone 13 mini mobile layout, safe areas, and collapsible map are wired', () => {
+  const html = read('index.html');
+  const css = read('planner.css');
+  const js = read('planner.js');
+  assert.match(html, /viewport-fit=cover/);
+  assert.match(html, /id="toggle-map"/);
+  assert.match(html, /id="map-body"/);
+  assert.match(js, /setMapCollapsed/);
+  assert.match(css, /env\(safe-area-inset-/);
+  assert.match(css, /@media\(max-width:430px\)/);
+  assert.match(css, /font-size:16px/);
+});
+
 test('functions/quota.js enforces monthly keys, limits, and admin rules', () => {
   const { limits, monthlyKey, nextUsage, isAdministrator } = require(path.join(root, 'functions', 'quota.js'));
 

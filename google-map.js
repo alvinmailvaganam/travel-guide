@@ -150,6 +150,7 @@ toggle.onclick = async () => {
     return;
   }
   if (!access || toggle.disabled) return;
+  if (document.getElementById('map-body')?.hidden) document.getElementById('toggle-map')?.click();
   const expected = revision;
   toggle.disabled = true;
   try {
