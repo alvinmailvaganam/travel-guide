@@ -169,7 +169,12 @@ async function startFirebase(){
    const snapshot=await sdk.getDoc(sdk.doc(db,'publishedCatalogues',id));
    const data=snapshot.data();
    const updatedAt=data?.updatedAt?.toMillis?.()??null;
-   return {places:data?.places||[],updatedAt:Number.isFinite(updatedAt)?updatedAt:null};
+   return {
+     places:Array.isArray(data?.places)?data.places:[],
+     overrides:data?.overrides&&typeof data.overrides==='object'?data.overrides:{},
+     hidden:Array.isArray(data?.hidden)?data.hidden:[],
+     updatedAt:Number.isFinite(updatedAt)?updatedAt:null
+   };
  };
  C.mapsRequest=async data=>{
    const reply=await sdk.httpsCallable(sdk.getFunctions(app,'northamerica-northeast1'),'tripMaps')(data);

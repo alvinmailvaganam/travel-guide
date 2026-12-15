@@ -170,3 +170,75 @@ test('URL scraper extracts places safely, blocks private IPs, and resolves custo
   assert.ok(fallback.tags.includes('Vegetarian') && fallback.tags.includes('Food'));
   assert.match(fallback.source, /place_id:ChIJtest/);
 });
+
+test('admin catalogue place location edit and delete work for imported and built-in places', () => {
+  const {
+    cleanCatalogueLocation,
+    applyCatalogueUpdate,
+    applyCatalogueDelete
+  } = require(path.join(root, 'functions', 'catalogue.js'));
+
+  assert.deepEqual(
+    cleanCatalogueLocation({ address: 'Calle 8 Sur, La Veleta, Tulum', point: [20.20151234, -87.47919876] }),
+    { address: 'Calle 8 Sur, La Veleta, Tulum', point: [20.201512, -87.479199] }
+  );
+  assert.deepEqual(cleanCatalogueLocation({ address: 'Tulum Centro', point: null }), { address: 'Tulum Centro', point: null });
+  assert.equal(cleanCatalogueLocation({ address: '<script>alert(1)</script>', point: null }), null);
+  assert.equal(cleanCatalogueLocation({ address: 'https://evil.example', point: null }), null);
+  assert.equal(cleanCatalogueLocation({ address: 'Valid', point: [95, -87] }), null);
+
+  const importedDoc = {
+    places: [
+      { name: 'La Hoja Verde', address: 'Old Address', point: [20.1, -87.4], source: 'https://osm.org/1' },
+      { name: 'Other Cafe', address: 'Main St', point: [20.2, -87.5], source: 'https://osm.org/2' }
+    ],
+    overrides: {},
+    hidden: []
+  };
+
+  const editedImported = applyCatalogueUpdate(importedDoc, {
+    name: 'La Hoja Verde',
+    source: 'https://osm.org/1',
+    builtin: false,
+    address: 'Calle Beta Sur, Tulum Centro',
+    point: [20.2108, -87.4631]
+  });
+  assert.equal(editedImported.places[0].address, 'Calle Beta Sur, Tulum Centro');
+  assert.deepEqual(editedImported.places[0].point, [20.2108, -87.4631]);
+  assert.deepEqual(editedImported.overrides, {});
+
+  const editedBuiltin = applyCatalogueUpdate(editedImported, {
+    name: 'Burrito Amor',
+    source: '',
+    builtin: true,
+    address: 'Avenida Tulum Pte, Tulum',
+    point: [20.2089, -87.4682]
+  });
+  assert.deepEqual(editedBuiltin.overrides['burrito amor'], {
+    address: 'Avenida Tulum Pte, Tulum',
+    point: [20.2089, -87.4682]
+  });
+
+  const deletedImported = applyCatalogueDelete(editedBuiltin, {
+    name: 'La Hoja Verde',
+    source: 'https://osm.org/1',
+    builtin: false
+  });
+  assert.deepEqual(deletedImported.places.map(p => p.name), ['Other Cafe']);
+  assert.equal(deletedImported.hidden.includes('la hoja verde'), false);
+
+  const deletedBuiltin = applyCatalogueDelete(deletedImported, {
+    name: 'Burrito Amor',
+    source: '',
+    builtin: true
+  });
+  assert.equal(deletedBuiltin.hidden.includes('burrito amor'), true);
+  assert.equal('burrito amor' in deletedBuiltin.overrides, false);
+
+  assert.match(read('functions/index.js'), /action === 'updateCataloguePlace'/);
+  assert.match(read('functions/index.js'), /action === 'deleteCataloguePlace'/);
+  assert.match(read('planner.js'), /action:'updateCataloguePlace'/);
+  assert.match(read('planner.js'), /action:'deleteCataloguePlace'/);
+  assert.match(read('cloud-sync.js'), /overrides:/);
+  assert.match(read('cloud-sync.js'), /hidden:/);
+});

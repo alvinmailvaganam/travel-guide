@@ -97,8 +97,15 @@ function draw(places) {
     pins.delete(place);
   }
   for (const place of mapped) {
-    if (pins.has(place)) continue;
     const [lat, lng] = place.point;
+    const existing = pins.get(place);
+    if (existing) {
+      const pos = existing.getPosition();
+      if (!pos || Math.abs(pos.lat() - lat) > 1e-6 || Math.abs(pos.lng() - lng) > 1e-6) {
+        existing.setPosition({ lat, lng });
+      }
+      continue;
+    }
     const pin = new frame.Marker({ map, position: { lat, lng }, title: place.name, icon: resultPin });
     pins.set(place, pin);
     pin.addListener('click', () => {

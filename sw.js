@@ -1,4 +1,4 @@
-const CACHE = 'trip-planner-v6';
+const CACHE = 'trip-planner-v7';
 const CORE = [
   './',
   './index.html',

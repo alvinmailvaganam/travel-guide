@@ -845,6 +845,78 @@ function cleanPublicDestination(raw) {
   return { id, name, region, tag, description, country, countryCode, timezone, color, center, bounds };
 }
 
+function cleanCatalogueLocation(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const rawAddress = raw.address == null ? '' : String(raw.address).trim();
+  if (rawAddress.length > 220 || /[<>{}|]|https?:/i.test(rawAddress)) return null;
+  let point = null;
+  if (raw.point != null) {
+    if (!Array.isArray(raw.point) || raw.point.length !== 2) return null;
+    const lat = Number(raw.point[0]);
+    const lon = Number(raw.point[1]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+      return null;
+    }
+    point = [Number(lat.toFixed(6)), Number(lon.toFixed(6))];
+  }
+  return { address: rawAddress, point };
+}
+
+function matchesCataloguePlace(place, key, source) {
+  if (!place || typeof place !== 'object') return false;
+  if (source && place.source === source) return true;
+  return normalize(place.name) === key;
+}
+
+function applyCatalogueUpdate(currentDoc, input) {
+  const key = normalize(input?.name);
+  if (!key) return null;
+  const location = cleanCatalogueLocation(input);
+  if (!location) return null;
+  const source = typeof input?.source === 'string' ? input.source.trim() : '';
+  const builtin = Boolean(input?.builtin);
+  const places = Array.isArray(currentDoc?.places) ? [...currentDoc.places] : [];
+  const overrides = currentDoc?.overrides && typeof currentDoc.overrides === 'object'
+    ? { ...currentDoc.overrides }
+    : {};
+  const hidden = Array.isArray(currentDoc?.hidden)
+    ? currentDoc.hidden.filter(entry => entry !== key)
+    : [];
+
+  let updatedImported = false;
+  for (let i = 0; i < places.length; i++) {
+    if (matchesCataloguePlace(places[i], key, source)) {
+      places[i] = { ...places[i], address: location.address, point: location.point };
+      updatedImported = true;
+    }
+  }
+  if (builtin || !updatedImported) {
+    overrides[key] = { address: location.address, point: location.point };
+  } else {
+    delete overrides[key];
+  }
+  return { places, overrides, hidden, location };
+}
+
+function applyCatalogueDelete(currentDoc, input) {
+  const key = normalize(input?.name);
+  if (!key) return null;
+  const source = typeof input?.source === 'string' ? input.source.trim() : '';
+  const builtin = Boolean(input?.builtin);
+  const existingPlaces = Array.isArray(currentDoc?.places) ? currentDoc.places : [];
+  const places = existingPlaces.filter(place => !matchesCataloguePlace(place, key, source));
+  const overrides = currentDoc?.overrides && typeof currentDoc.overrides === 'object'
+    ? { ...currentDoc.overrides }
+    : {};
+  delete overrides[key];
+  const hidden = Array.isArray(currentDoc?.hidden) ? [...currentDoc.hidden] : [];
+  const removedFromPlaces = existingPlaces.length - places.length;
+  if ((builtin || removedFromPlaces === 0) && !hidden.includes(key) && hidden.length < 300) {
+    hidden.push(key);
+  }
+  return { places, overrides, hidden, removedFromPlaces };
+}
+
 module.exports = {
   destinations,
   fetchListings,
@@ -859,5 +931,9 @@ module.exports = {
   verifyWithGooglePlaces,
   resolveDestination,
   cleanPublicDestination,
-  buildPlacesFallbackEntry
+  buildPlacesFallbackEntry,
+  normalize,
+  cleanCatalogueLocation,
+  applyCatalogueUpdate,
+  applyCatalogueDelete
 };

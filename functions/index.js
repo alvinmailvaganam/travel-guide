@@ -16,7 +16,9 @@ const {
   verifyWithGooglePlaces,
   resolveDestination,
   cleanPublicDestination,
-  buildPlacesFallbackEntry
+  buildPlacesFallbackEntry,
+  applyCatalogueUpdate,
+  applyCatalogueDelete
 } = require('./catalogue');
 
 initializeApp();
@@ -158,7 +160,7 @@ async function publishCatalogue(request) {
     if (existing.length + added.length > 250) {
       throw new HttpsError('resource-exhausted', 'This destination has reached the 250 imported-place limit.');
     }
-    if (added.length) tx.set(published, { places: [...existing, ...added], updatedAt: new Date() });
+    if (added.length) tx.set(published, { places: [...existing, ...added], updatedAt: new Date() }, { merge: true });
     tx.update(attempt, { 'report.candidates': [] });
     return { imported: added.length, categories };
   });
@@ -288,7 +290,7 @@ async function importUrlCatalogue(request) {
       toAdd.push(place);
     }
     if (toAdd.length) {
-      tx.set(published, { places: [...current, ...toAdd], updatedAt: new Date() });
+      tx.set(published, { places: [...current, ...toAdd], updatedAt: new Date() }, { merge: true });
     }
     const publicCard = cleanPublicDestination(customDestination);
     if (toAdd.length && publicCard) {
@@ -322,6 +324,53 @@ async function publishDestination(request) {
   return { published: true, id: card.id };
 }
 
+async function updateCataloguePlace(request) {
+  const { destinationId, customDestination, name, source, builtin, address, point } = request.data ?? {};
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 180) {
+    throw new HttpsError('invalid-argument', 'Choose a valid place to edit.');
+  }
+  const { published } = catalogueDocs(destinationId, customDestination);
+  const result = await db.runTransaction(async tx => {
+    await requireAdministrator(request.auth?.token, tx);
+    const snap = await tx.get(published);
+    const next = applyCatalogueUpdate(snap.data(), { name, source, builtin, address, point });
+    if (!next) {
+      throw new HttpsError('invalid-argument', 'Enter a valid street address or latitude/longitude coordinates.');
+    }
+    tx.set(published, {
+      places: next.places,
+      overrides: next.overrides,
+      hidden: next.hidden,
+      updatedAt: new Date()
+    }, { mergeFields: ['places', 'overrides', 'hidden', 'updatedAt'] });
+    return next.location;
+  });
+  return { updated: true, address: result.address, point: result.point };
+}
+
+async function deleteCataloguePlace(request) {
+  const { destinationId, customDestination, name, source, builtin } = request.data ?? {};
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 180) {
+    throw new HttpsError('invalid-argument', 'Choose a valid place to delete.');
+  }
+  const { published } = catalogueDocs(destinationId, customDestination);
+  await db.runTransaction(async tx => {
+    await requireAdministrator(request.auth?.token, tx);
+    const snap = await tx.get(published);
+    const next = applyCatalogueDelete(snap.data(), { name, source, builtin });
+    if (!next) {
+      throw new HttpsError('invalid-argument', 'Choose a valid place to delete.');
+    }
+    tx.set(published, {
+      places: next.places,
+      overrides: next.overrides,
+      hidden: next.hidden,
+      updatedAt: new Date()
+    }, { mergeFields: ['places', 'overrides', 'hidden', 'updatedAt'] });
+  });
+  return { deleted: true };
+}
+
 exports.tripMaps = onCall({
   region: 'northamerica-northeast1',
   cors: ['https://alvinmailvaganam.github.io'],
@@ -332,6 +381,8 @@ exports.tripMaps = onCall({
   const { action, tripId } = request.data ?? {};
   if (action === 'checkInvite') return checkInvite(request);
   if (action === 'publishDestination') return publishDestination(request);
+  if (action === 'updateCataloguePlace') return updateCataloguePlace(request);
+  if (action === 'deleteCataloguePlace') return deleteCataloguePlace(request);
   if (action === 'importUrl') return importUrlCatalogue(request);
   if (action === 'importCatalogue') return importCatalogue(request);
   if (action === 'publishCatalogue') return publishCatalogue(request);
